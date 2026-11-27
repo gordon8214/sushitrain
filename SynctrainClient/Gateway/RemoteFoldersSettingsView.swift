@@ -11,6 +11,7 @@ import SynctrainFileProviderKit
 struct RemoteFoldersSettingsView<Extra: View>: View {
 	private let extra: Extra
 	private var coordinator = RemoteCoordinator.shared
+	@State private var showPairing = false
 
 	init(@ViewBuilder extra: () -> Extra) {
 		self.extra = extra()
@@ -18,7 +19,7 @@ struct RemoteFoldersSettingsView<Extra: View>: View {
 
 	var body: some View {
 		Form {
-			RemoteGatewaysSection()
+			RemoteGatewaysSection { showPairing = true }
 
 			if !coordinator.gateways.isEmpty {
 				FilesLocationSettingsView()
@@ -30,6 +31,7 @@ struct RemoteFoldersSettingsView<Extra: View>: View {
 			.formStyle(.grouped)
 		#endif
 		.navigationTitle("Gateways")
+		.sheet(isPresented: $showPairing) { RemotePairingView() }
 		.refreshable {
 			await coordinator.refresh()
 		}
@@ -47,10 +49,10 @@ extension RemoteFoldersSettingsView where Extra == EmptyView {
 	}
 }
 
-/// Shared gateway list and pairing presentation, used by iOS and the Mac sidebar's Gateways page.
+/// Shared gateway list. The enclosing screen presents pairing so gateway row updates cannot dismiss the sheet.
 struct RemoteGatewaysSection: View {
+	let onPair: () -> Void
 	private var coordinator = RemoteCoordinator.shared
-	@State private var showPairing = false
 
 	var body: some View {
 		Section {
@@ -59,9 +61,7 @@ struct RemoteGatewaysSection: View {
 					RemoteGatewayRow(status: status)
 				}
 			}
-			Button("Pair with a Gateway…", systemImage: "plus") {
-				showPairing = true
-			}
+			Button("Pair with a Gateway…", systemImage: "plus", action: onPair)
 		} header: {
 			Text("Gateways")
 		} footer: {
@@ -75,7 +75,6 @@ struct RemoteGatewaysSection: View {
 				)
 			#endif
 		}
-		.sheet(isPresented: $showPairing) { RemotePairingView() }
 	}
 }
 

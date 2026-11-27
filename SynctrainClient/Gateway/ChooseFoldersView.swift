@@ -8,15 +8,17 @@ import SwiftUI
 /// Chooses the folders of the paired gateways that this device opens
 struct ChooseFoldersView: View {
 	private var coordinator = RemoteCoordinator.shared
+	@State private var showPairing = false
 
 	var body: some View {
 		Form {
-			if coordinator.gateways.isEmpty { RemoteGatewaysSection() }
+			if coordinator.gateways.isEmpty { RemoteGatewaysSection { showPairing = true } }
 			ForEach(coordinator.gateways) { status in
 				RemoteGatewayFoldersSection(serviceID: status.id)
 			}
 		}
 		.navigationTitle("Choose Folders")
+		.sheet(isPresented: $showPairing) { RemotePairingView() }
 		.refreshable {
 			await coordinator.refresh()
 		}

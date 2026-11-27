@@ -244,6 +244,7 @@
 	private struct DesktopFilesPage: View {
 		let destination: String
 		private var coordinator = RemoteCoordinator.shared
+		@State private var showPairing = false
 		var body: some View {
 			Group {
 				if destination.hasPrefix("folder:"),
@@ -255,7 +256,7 @@
 					switch destination {
 					case "folders": ChooseFoldersView()
 					case "files": DesktopRemoteFolderList()
-					case "remoteAccess": Form { RemoteGatewaysSection() }
+					case "remoteAccess": Form { RemoteGatewaysSection { showPairing = true } }
 					case "history":
 						Form {
 							Section("Previous Versions") { NavigationLink("Choose a File") { DesktopRemoteFolderList() } }
@@ -281,7 +282,7 @@
 								Text("\(coordinator.operations.count) pending edits")
 								CrashNoticeSection()
 							}
-							RemoteGatewaysSection()
+							RemoteGatewaysSection { showPairing = true }
 							Section("Storage") { NavigationLink("Cache and Offline Storage") { DesktopFilesPreferencesView() } }
 						}
 					}
@@ -289,12 +290,14 @@
 			}
 			.formStyle(.grouped)
 			.navigationTitle(DesktopUICatalog.desktop.destinations.first { $0.id == destination }?.title ?? "Files")
+			.sheet(isPresented: $showPairing) { RemotePairingView() }
 			.refreshable { await coordinator.refresh() }
 		}
 	}
 
 	private struct DesktopRemoteFolderList: View {
 		private var coordinator = RemoteCoordinator.shared
+		@State private var showPairing = false
 		var body: some View {
 			List {
 				ForEach(
@@ -309,7 +312,10 @@
 						Label(folder.label, systemImage: "folder")
 					}
 				}
-				NavigationLink("Choose Folders…") { Form { RemoteGatewaysSection() } }
+				NavigationLink("Choose Folders…") {
+					Form { RemoteGatewaysSection { showPairing = true } }
+						.sheet(isPresented: $showPairing) { RemotePairingView() }
+				}
 			}
 			.navigationTitle("Folders")
 		}

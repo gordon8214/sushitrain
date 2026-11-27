@@ -62,6 +62,7 @@ struct MobileManagementView: View {
 private struct MobileManagementPage: View {
 	let destination: String
 	let browser: MobileBrowserNavigation
+	@State private var showPairing = false
 	@State private var chooseHistoryFile = false
 	var body: some View {
 		if destination == "files" {
@@ -72,7 +73,10 @@ private struct MobileManagementPage: View {
 				switch destination {
 				case "overview": MobileOverview()
 				case "folders": ChooseFoldersView().navigationTitle("Folders")
-				case "remoteAccess": Form { RemoteGatewaysSection() }.navigationTitle("Remote Access")
+				case "remoteAccess":
+					Form { RemoteGatewaysSection { showPairing = true } }
+						.navigationTitle("Remote Access")
+						.sheet(isPresented: $showPairing) { RemotePairingView() }
 				case "activity":
 					Form {
 						RemoteTransfersSection(store: RemoteEnvironment.shared?.store)
@@ -85,15 +89,16 @@ private struct MobileManagementPage: View {
 					Form {
 						Button("Choose a File") { chooseHistoryFile = true }
 						NavigationLink("History Sources") { HistorySourcesView() }
-					}.navigationTitle("History")
+					}
+					.navigationTitle("History")
+					.sheet(isPresented: $chooseHistoryFile) {
+						FoldersView(isPresentedModally: true, selectHistory: true)
+					}
 				case "about": AboutView()
 				default:
 					MobileSettingsForm(category: destination)
 						.navigationTitle(DesktopUICatalog.desktop.settings.first { $0.id == destination }?.title ?? "General")
 				}
-			}
-			.sheet(isPresented: $chooseHistoryFile) {
-				FoldersView(isPresentedModally: true, selectHistory: true)
 			}
 		}
 	}
@@ -101,6 +106,7 @@ private struct MobileManagementPage: View {
 
 private struct MobileOverview: View {
 	private var coordinator = RemoteCoordinator.shared
+	@State private var showPairing = false
 	@State private var locationError: String?
 	var body: some View {
 		Form {
@@ -124,12 +130,13 @@ private struct MobileOverview: View {
 					if let problem = gateway.problem { Label(problem, systemImage: "exclamationmark.triangle") }
 				}
 			}
-			RemoteGatewaysSection()
+			RemoteGatewaysSection { showPairing = true }
 			Section("Folders") {
 				NavigationLink("Manage Folders") { ChooseFoldersView() }
 			}
 		}
 		.navigationTitle("Overview")
+		.sheet(isPresented: $showPairing) { RemotePairingView() }
 		.refreshable { await coordinator.refresh() }
 		.alert(
 			"Files location unavailable",
