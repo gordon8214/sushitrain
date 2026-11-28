@@ -27,7 +27,7 @@ public partial class App : Application
                 if (incoming.Data is IProtocolActivatedEventArgs protocol) await window.PairLink(protocol.Uri.AbsoluteUri);
             } catch(Exception error) {window.Open();window.ShowError(error.Message);}
         });
-        if (activation.Kind == ExtendedActivationKind.StartupTask) await new HostClient().EnsureRunning();
+        if (activation.Kind == ExtendedActivationKind.StartupTask) await window.StartInBackground();
         else window.Open();
         if (activation.Data is IProtocolActivatedEventArgs pairing) await window.PairLink(pairing.Uri.AbsoluteUri);
         } catch (Exception error) {

@@ -23,6 +23,9 @@ shared folders are source-transfer locations, not build or Cloud Files locations
 Windows\build.ps1 -Architecture ARM64,x64 -DevelopmentSign
 ```
 
+Regenerate the checked-in monochrome tray icons with
+`Windows\tools\make-tray-assets.ps1` on Windows.
+
 The outputs are under `Windows\build\ARM64\Packages` and
 `Windows\build\x64\Packages`. Dependencies are included in the self-contained
 MSIX. `-DevelopmentSign` uses a development certificate in the current user's
@@ -70,7 +73,8 @@ name takes pairing again.
 
 The app starts one background supervisor per signed-in Windows user. Closing the
 window leaves the tray and background agent active. Quit stops them. The startup
-setting controls Windows' login startup task. There is no machine service and no
+setting controls Windows' login startup task. The tray icon and its WinUI menu
+follow the Windows system color mode. There is no machine service and no
 operation after sign-out.
 
 A Windows job owns each worker and its child provider. A crash closes the process

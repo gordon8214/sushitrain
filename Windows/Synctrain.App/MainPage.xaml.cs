@@ -96,8 +96,9 @@ public sealed partial class MainPage : Page
     private async void Navigate(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (buildingNavigation) return;
-        var next = args.IsSettingsSelected ? "settings:general" : (args.SelectedItem as NavigationViewItem)?.Tag?.ToString() ?? "overview";
-        if (next == page) return;
+        var next = args.IsSettingsSelected ? "settings:general" : (args.SelectedItem as NavigationViewItem)?.Tag?.ToString();
+        // WinUI can report a cleared selection while rebuilding the navigation items.
+        if (next is null || next == page) return;
         await Run(async () => {
             if (!await MayLeaveEditor()) { BuildNavigation(); return; }
             await CloseEditor();
@@ -444,6 +445,7 @@ public sealed partial class MainPage : Page
             if (!await MayLeaveEditor()) return;
             await CloseEditor(); detailRoute=null; detailParents.Clear();
             if(!page.StartsWith("settings:",StringComparison.Ordinal))appRoute=page;
+            settingsResultsPage = false;
             page="settings:general"; BuildNavigation(); await Refresh();
         });
     }

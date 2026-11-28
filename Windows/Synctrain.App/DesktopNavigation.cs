@@ -82,19 +82,30 @@ public sealed partial class MainPage
         folderShortcuts.Sort((first, second) => { var order=StringComparer.OrdinalIgnoreCase.Compare(first.Name,second.Name);return order!=0?order:StringComparer.Ordinal.Compare(first.ID,second.ID); });
     }
 
-    private async Task<bool> MayLeaveEditor()
+    private async Task<bool> MayLeaveEditor(Action? beforeDiscardPrompt = null)
     {
         if (savingEditor) return false;
-        return editorChanged?.Invoke() != true || await Confirm("Discard unsaved changes?", "The changes on this page have not been saved.");
+        if (editorChanged?.Invoke() != true) return true;
+        beforeDiscardPrompt?.Invoke();
+        return await Confirm("Discard unsaved changes?", "The changes on this page have not been saved.");
     }
 
-    public async Task<bool> CanClose()
+    public async Task<bool> CanClose(Action? beforeDiscardPrompt = null)
     {
         if (closeRequested) return false;
         closeRequested = true;
         try {
             var accepted = false;
-            await Run(async () => { if (!await MayLeaveEditor()) return; if (editorToken is not null) { await CloseEditor(); await Refresh(); } accepted = true; });
+            await Run(async () =>
+            {
+                if (!await MayLeaveEditor(beforeDiscardPrompt)) return;
+                if (editorToken is not null)
+                {
+                    await CloseEditor();
+                    await Refresh();
+                }
+                accepted = true;
+            });
             return accepted;
         }
         finally { closeRequested = false; }

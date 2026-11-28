@@ -75,16 +75,16 @@ internal sealed class HostClient
     [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint id);
     [DllImport("advapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
 
-    public async Task EnsureRunning()
+    public async Task<JsonNode?> EnsureRunning()
     {
-        if (IsolatedTest) { await Call("status", timeoutSeconds: 6); return; }
-        try { await Call("status", timeoutSeconds: 6); return; }
+        if (IsolatedTest) return await Call("status", timeoutSeconds: 6);
+        try { return await Call("status", timeoutSeconds: 6); }
         catch (Exception error) when (error is IOException or TimeoutException or OperationCanceledException) { }
         Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "synctrain-host.exe")) { UseShellExecute = false, CreateNoWindow = true });
         Exception? last = null;
         for (var attempt = 0; attempt < 20; attempt++)
         {
-            try { await Call("status", timeoutSeconds: 6); return; }
+            try { return await Call("status", timeoutSeconds: 6); }
             catch (Exception error) when (error is IOException or TimeoutException or OperationCanceledException)
             { last = error; await Task.Delay(250); }
         }
