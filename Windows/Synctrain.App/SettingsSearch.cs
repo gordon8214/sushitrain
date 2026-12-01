@@ -126,8 +126,7 @@ public sealed partial class MainPage
         await CloseEditor(); detailRoute = null; detailParents.Clear(); settingsResultsPage = false;
         SetRenderGeneration(++generation);
         var categoryID=S(entry,"category");
-        page=catalog["destinations"]!.AsArray().Any(item=>S(item,"id")==categoryID) ? categoryID : "settings:"+categoryID;
-        BuildNavigation();
+        SelectPage(catalog["destinations"]!.AsArray().Any(item=>S(item,"id")==categoryID) ? categoryID : "settings:"+categoryID);
         var capability = S(entry,"capability"); var mode = S(status,"mode");
         if (capability != "always" && capability != mode) {
             ShowBody(); Body.Children.Clear(); Commands.PrimaryCommands.Clear(); Heading.Text = S(entry,"title");

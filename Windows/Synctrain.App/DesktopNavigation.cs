@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Gordon. SPDX-License-Identifier: MPL-2.0
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using System.Text.Json.Nodes;
 using Windows.ApplicationModel;
@@ -9,7 +10,7 @@ namespace Synctrain_App;
 public sealed partial class MainPage
 {
     private readonly JsonObject catalog = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "catalog.json")))!.AsObject();
-    private bool buildingNavigation;
+    private bool folderShortcutsExpanded = true;
     private bool savingEditor;
     private bool loadingEditor;
     private bool closeRequested;
@@ -18,6 +19,7 @@ public sealed partial class MainPage
 
     private string CatalogTitle(string route)
     {
+        if (route == "settings") return "Settings";
         var settings = route.StartsWith("settings:", StringComparison.Ordinal);
         var id = settings ? route[9..] : route;
         return catalog[settings ? "settings" : "destinations"]!.AsArray().FirstOrDefault(item => S(item, "id") == id)?["title"]?.ToString() ?? "Overview";
@@ -25,36 +27,90 @@ public sealed partial class MainPage
 
     private void BuildNavigation()
     {
-        buildingNavigation = true;
-        try
+        (string Route, IconElement Icon)[] destinations =
+        [
+            ("overview", new SymbolIcon(Symbol.Home)),
+            ("folders", new SymbolIcon(Symbol.Folder)),
+            ("files", new SymbolIcon(Symbol.Document)),
+            ("activity", new SymbolIcon(Symbol.Switch)),
+            ("remoteAccess", new SymbolIcon(Symbol.World)),
+            ("devices", new FontIcon { Glyph = "\uEA6C", FontSize = 16 }) // Fluent Devices3
+        ];
+        foreach (var (route, icon) in destinations)
         {
-            SettingsSearchBox.Visibility = Visibility.Visible;
-            var oldFiles = Navigation.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item => item.Tag?.ToString() == "files");
-            var expanded = oldFiles?.IsExpanded ?? true;
-            Navigation.MenuItems.Clear();
-            Navigation.IsSettingsVisible = false;
-            foreach (var group in catalog["navigationGroups"]!.AsArray())
-            {
-                var items = group!["items"]!.AsArray().Select(id => NavigationEntry(id!.ToString())).Where(item => item is not null).ToList();
-                if (items.Count == 0) continue;
-                Navigation.MenuItems.Add(new NavigationViewItemHeader { Content = S(group,"title") });
-                foreach (var item in items)
-                {
-                    var id = S(item,"id");
-                    var category = item!["sections"]!.AsArray().Any(section => section is JsonObject);
-                    var route = category ? "settings:" + id : id;
-                    var nav = new NavigationViewItem { Content = S(item,"title"), Tag = route };
-                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(nav,"navigation." + id);
-                    if (id == "files") {
-                        nav.IsExpanded = expanded;
-                        foreach (var folder in folderShortcuts) nav.MenuItems.Add(new NavigationViewItem { Content = folder.Name, Tag = "folder:" + folder.ID, Icon = new SymbolIcon(Symbol.Folder) });
-                    }
-                    Navigation.MenuItems.Add(nav);
-                    if (route == page) Navigation.SelectedItem = nav;
-                }
-            }
+            var item = NavigationItem(route, CatalogTitle(route), icon);
+            AutomationProperties.SetAutomationId(item, "navigation." + route);
+            Navigation.MenuItems.Add(item);
         }
-        finally { buildingNavigation = false; }
+        Navigation.PaneOpened += (_, _) => UpdateFolderNavigation();
+        Navigation.PaneClosed += (_, _) => UpdateFolderNavigation();
+        UpdateNavigation();
+    }
+
+    private static NavigationViewItem NavigationItem(string route, string title, IconElement icon)
+    {
+        var item = new NavigationViewItem { Content = title, Tag = route, Icon = icon };
+        AutomationProperties.SetName(item, title);
+        return item;
+    }
+
+    private NavigationViewItem FileNavigationItem => Navigation.MenuItems.OfType<NavigationViewItem>().First(item => (string)item.Tag == "files");
+
+    private void UpdateFolderNavigation()
+    {
+        var files = FileNavigationItem;
+        // The collapsed rail opens Browse Files directly. Folder shortcuts appear in the labeled pane.
+        var shortcuts = Navigation.IsPaneOpen ? folderShortcuts : [];
+        if (files.MenuItems.Cast<NavigationViewItem>().Select(item => ((string)item.Tag, (string)item.Content))
+            .SequenceEqual(shortcuts.Select(folder => ("folder:" + folder.ID, folder.Name)))) return;
+
+        if (files.MenuItems.Count > 0) folderShortcutsExpanded = files.IsExpanded;
+        files.MenuItems.Clear();
+        foreach (var folder in shortcuts)
+            files.MenuItems.Add(NavigationItem("folder:" + folder.ID, folder.Name, new SymbolIcon(Symbol.Folder)));
+        if (files.MenuItems.Count > 0) files.IsExpanded = folderShortcutsExpanded;
+    }
+
+    private static bool IsSettingsRoute(string route) => route == "settings" || route.StartsWith("settings:", StringComparison.Ordinal);
+
+    private void SelectPage(string route)
+    {
+        if (IsSettingsRoute(route) && !IsSettingsRoute(page)) appRoute = page;
+        page = route;
+        SelectNavigationItem();
+    }
+
+    private void SelectNavigationItem()
+    {
+        var route = page == "history" ? "files" : page;
+        Navigation.SelectedItem = IsSettingsRoute(page)
+            ? Navigation.SettingsItem
+            : Navigation.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item => (string)item.Tag == route);
+    }
+
+    private void UpdateNavigation()
+    {
+        foreach (var item in Navigation.MenuItems.OfType<NavigationViewItem>())
+            item.Visibility = NavigationEntry((string)item.Tag) is null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateFolderNavigation();
+        SelectNavigationItem();
+    }
+
+    private void SettingsHome()
+    {
+        Command("Back", Symbol.Back, () => NavigateTo(appRoute));
+        var categories = new StackPanel { Spacing = 8, MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Left };
+        foreach (var category in catalog["settings"]!.AsArray())
+        {
+            var id = S(category, "id");
+            if (NavigationEntry(id) is null) continue;
+            var title = S(category, "title");
+            var button = ActionButton(title, () => NavigateTo("settings:" + id));
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.HorizontalContentAlignment = HorizontalAlignment.Left;
+            categories.Children.Add(button);
+        }
+        Body.Children.Add(categories);
     }
 
     private bool AvailableSection(JsonNode? item) =>
@@ -238,6 +294,7 @@ public sealed partial class MainPage
 
     private async Task HistoryPage()
     {
+        Command("Back to Browse Files", Symbol.Back, () => NavigateTo("files"));
         Text("Previous Versions", true);
         Body.Children.Add(ActionButton("Choose a File", async () => { page = "files"; await Refresh(); }));
         Text("Choose Previous Versions from a file’s actions. Deleted files are available from their synchronized folder.");

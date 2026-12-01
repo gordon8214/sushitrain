@@ -93,26 +93,27 @@ public sealed partial class MainPage : Page
         catch (Exception error) { if(operation.Generation==generation){Error.Message = error.Message; Error.IsOpen = true;} }
         finally { activeOperations--; }
     }
-    private async void Navigate(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    private async void Navigate(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
-        if (buildingNavigation) return;
-        var next = args.IsSettingsSelected ? "settings:general" : (args.SelectedItem as NavigationViewItem)?.Tag?.ToString();
-        // WinUI can report a cleared selection while rebuilding the navigation items.
-        if (next is null || next == page) return;
-        await Run(async () => {
-            if (!await MayLeaveEditor()) { BuildNavigation(); return; }
-            await CloseEditor();
-            detailRoute = null; detailParents.Clear(); settingsResultsPage=false;
-            if (next.StartsWith("folder:", StringComparison.Ordinal)) {
-                if (S(status, "mode") == "files") { parent = long.Parse(next[7..]); parents.Clear(); parents.Push(0); }
-                else { syncFolder = next[7..]; syncPath = ""; }
-                page = "files";
-            } else {
-                if(next.StartsWith("settings:",StringComparison.Ordinal) && !page.StartsWith("settings:",StringComparison.Ordinal))appRoute=page;
-                page = next;
-            }
-            BuildNavigation(); await Refresh();
-        });
+        var next = args.IsSettingsInvoked ? "settings" : args.InvokedItemContainer?.Tag as string;
+        if (next is not null) await Run(() => NavigateTo(next));
+    }
+    private async Task NavigateTo(string next)
+    {
+        if (next == page && !settingsResultsPage) return;
+        if (!await MayLeaveEditor()) { SelectNavigationItem(); return; }
+        await CloseEditor();
+        detailRoute = null;
+        detailParents.Clear();
+        settingsResultsPage = false;
+        if (next.StartsWith("folder:", StringComparison.Ordinal))
+        {
+            if (S(status, "mode") == "files") { parent = long.Parse(next[7..]); parents.Clear(); parents.Push(0); }
+            else { syncFolder = next[7..]; syncPath = ""; }
+            next = "files";
+        }
+        SelectPage(next);
+        await Refresh();
     }
     private Button ActionButton(string label, Func<Task> action)
     {
@@ -173,20 +174,18 @@ public sealed partial class MainPage : Page
             Body.Children.Add(ActionButton("Import existing Syncthing configuration…",ImportHome));return;
         }
         try { if(statusFailure is null) await LoadFolderShortcuts(mode); } catch (OperationCanceledException) { throw; } catch (Exception error) { ShowError(error.Message); }
-        if (NavigationEntry(page.StartsWith("settings:",StringComparison.Ordinal) ? page[9..] : page) is null) {
+        if (page != "settings" && NavigationEntry(IsSettingsRoute(page) ? page[9..] : page) is null) {
             page = "overview";
             Heading.Text = CatalogTitle(page);
             ShowError("The previous page is unavailable in this mode. Overview is shown instead.");
         }
-        BuildNavigation();
+        UpdateNavigation();
         _ = LoadSettingsIndex();
         if (settingsResultsPage) { ShowSettingsResults(); return; }
-        if (page.StartsWith("settings:", StringComparison.Ordinal)) {
-            var category = page[9..];
-            // Search metadata owns its cache, independently of this page render.
-            _ = LoadSettingsIndex();
-            if (current != generation) return;
-            await SettingsCategory(category, mode);
+        if (page == "settings") { SettingsHome(); return; }
+        if (IsSettingsRoute(page)) {
+            Command("Back to Settings", Symbol.Back, () => NavigateTo("settings"));
+            await SettingsCategory(page[9..], mode);
             return;
         }
         if(statusFailure is not null) { Text("Start the background service, then choose Refresh. Settings remains available."); return; }
@@ -195,7 +194,11 @@ public sealed partial class MainPage : Page
             case "overview": await OverviewPage(mode); break;
             case "folders": if (mode == "files") await RemoteFolders(); else await SyncFolders(); break;
             case "devices": if (mode == "synchronize") await Devices(); else Text("Devices are managed by the gateway in Files mode."); break;
-            case "files": if (mode == "files") await Browse(); else if(syncFolder is not null) await BrowseSync(syncFolder,syncPath); else await SyncFolders(); break;
+            case "files":
+                if (mode == "files") await Browse();
+                else if (syncFolder is not null) await BrowseSync(syncFolder, syncPath);
+                else { Command("History", Symbol.Clock, () => NavigateTo("history")); await SyncFolders(); }
+                break;
             case "remoteAccess": if (mode == "files") await Gateways(); else await Gateway(); break;
             case "history": await HistoryPage(); break;
             case "activity": await ActivityPage(mode); break;
@@ -392,6 +395,7 @@ public sealed partial class MainPage : Page
         if (parents.Count > 0) Command("Back", Symbol.Back, async () => { parent = parents.Pop(); await Refresh(); });
         if(parent!=0) Command("New folder",Symbol.NewFolder,async()=>{var name=await Input("New folder","Folder name");if(name is not null){await Call("files.create",new { Parent=listingParent,Name=name,Directory=true });await Refresh();}});
         if(parent!=0) Command("Import…",Symbol.Add,()=>ImportFile(parentItem:listingParent));
+        Command("History", Symbol.Clock, () => NavigateTo("history"));
         var rows=new List<FileRow>();
         foreach (var entry in (await Call("files.children", new { Parent = parent }))?.AsArray() ?? [])
         {
@@ -407,12 +411,13 @@ public sealed partial class MainPage : Page
     private async Task BrowseSync(string folder, string path)
     {
         var current=++generation;SetRenderGeneration(current);
-        detailRoute=null;detailParents.Clear();page="files";syncFolder=folder;syncPath=path;
+        detailRoute=null;detailParents.Clear();SelectPage("files");syncFolder=folder;syncPath=path;
         var entries=await Call("desktop.engine.browse",new { Folder=folder,Path=path }); if(current!=generation)return; ShowBody();Body.Children.Clear();Commands.PrimaryCommands.Clear();Heading.Text="Files";
         Command("Back",Symbol.Back,()=>path.Length==0?LeaveSyncFolder():BrowseSync(folder,path.Contains('/')?path[..path.LastIndexOf('/')]:""));
         Command("Search",Symbol.Find,async()=>{var query=await Input("Search synchronized files","Name contains");if(query is not null) await SearchSync(folder,path,query);});
         Command("New folder…",Symbol.NewFolder,async()=>{var name=await Input("New Folder","Folder name");if(name is not null){await Call("desktop.engine.mkdir",new { Folder=folder,Path=path,Name=name });await Refresh();}});
         Command("Import…",Symbol.Add,()=>ImportFile(folder,path));
+        Command("History", Symbol.Clock, () => NavigateTo("history"));
         var rows=new List<FileRow>();
         foreach(var entry in entries?.AsArray()??[]) {
             var name=S(entry,"Name");var isDirectory=B(entry,"Directory");
@@ -440,15 +445,7 @@ public sealed partial class MainPage : Page
         detailRoute=detailParents.Count>0 ? detailParents.Pop() : null;
         await Refresh();
     }
-    public async Task OpenSettings() {
-        await Run(async () => {
-            if (!await MayLeaveEditor()) return;
-            await CloseEditor(); detailRoute=null; detailParents.Clear();
-            if(!page.StartsWith("settings:",StringComparison.Ordinal))appRoute=page;
-            settingsResultsPage = false;
-            page="settings:general"; BuildNavigation(); await Refresh();
-        });
-    }
+    public Task OpenSettings() => Run(() => NavigateTo("settings"));
     private async Task LeaveSyncFolder() {syncFolder=null;syncPath="";await Refresh();}
     private async Task<string?> PickFolder() => (await new Microsoft.Windows.Storage.Pickers.FolderPicker(XamlRoot.ContentIslandEnvironment.AppWindowId).PickSingleFolderAsync())?.Path;
     private static string SafeSuggestedName(string name) {

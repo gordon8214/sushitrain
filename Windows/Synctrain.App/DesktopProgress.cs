@@ -70,7 +70,7 @@ public sealed partial class MainPage
         string Shortcuts() => string.Join("\n", folderShortcuts.Select(folder => folder.ID + "\t" + folder.Name));
         var before = Shortcuts();
         await LoadFolderShortcuts(mode);
-        if (Shortcuts() != before) BuildNavigation();
+        if (Shortcuts() != before) UpdateFolderNavigation();
     }
 
     private bool WindowShown()
