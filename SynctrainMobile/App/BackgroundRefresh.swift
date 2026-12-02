@@ -32,6 +32,7 @@ enum BackgroundRefresh {
 	@MainActor static func run() async {
 		schedule()
 		RemoteCoordinator.shared.backgroundRefresh()
+		FilesDomain.shared.materializeOfflinePins()
 		try? await Task.sleep(for: runDuration)
 		// The rest of a long upload goes to the background session, which sends it while the app is suspended
 		await RemoteCoordinator.shared.prepareForSuspension()

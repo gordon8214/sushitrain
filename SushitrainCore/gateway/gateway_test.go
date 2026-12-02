@@ -343,6 +343,44 @@ func TestReadLeaseAndContent(t *testing.T) {
 	}
 }
 
+func TestReadLeasesCanHoldMoreThan512SmallFiles(t *testing.T) {
+	e := newTestEngine(t, "docs", nil)
+	const fileCount = 550
+	for i := range fileCount {
+		name := strconv.Itoa(i) + ".txt"
+		e.write(name, name)
+	}
+	ts := newTestService(t, e, "")
+	ts.export(false)
+	token := ts.pair(map[string]string{"docs": "read"})
+	ts.sync()
+	var firstLease ReadLease
+	for i := range fileCount {
+		name := strconv.Itoa(i) + ".txt"
+		row, found, err := liveItemByPath(ts.store.db, ts.e.folderID, name)
+		if err != nil || !found {
+			t.Fatalf("item %q: found=%v, %v", name, found, err)
+		}
+		var lease ReadLease
+		ts.json("POST", "/v1/items/"+row.id+"/read-leases", token, ReadLeaseRequest{Revision: row.revision},
+			http.StatusCreated, &lease)
+		if i == 0 {
+			firstLease = lease
+		}
+		resp, data := ts.do("GET", "/v1/content/"+lease.Lease, lease.Token, nil)
+		if resp.StatusCode != http.StatusOK || string(data) != name {
+			t.Fatalf("content for %q: %d, %q", name, resp.StatusCode, data)
+		}
+	}
+	// The first lease still holds its exact bytes when the indexed file changes.
+	e.write("0.txt", "changed")
+	ts.sync()
+	resp, data := ts.do("GET", "/v1/content/"+firstLease.Lease, firstLease.Token, nil)
+	if resp.StatusCode != http.StatusOK || string(data) != "0.txt" {
+		t.Fatalf("first lease after the source changed: %d, %q", resp.StatusCode, data)
+	}
+}
+
 func createFile(ts *testService, token, parentID, name string, contents []byte) Operation {
 	ts.t.Helper()
 	upload, digest := ts.upload(token, contents)

@@ -115,13 +115,25 @@ final class IndexWriter {
 		try refreshRootNames()
 	}
 
-	/// Marks the items of the folder as changed, so that the system reads them again (what can be done with them
-	/// changed, for instance)
-	func touchItems(folderID: String) throws(IndexError) {
+	/// Publishes a metadata change for live items, optionally limited to one gateway folder.
+	@discardableResult
+	func touchItems(folderID: String? = nil) throws(IndexError) -> Int {
 		let start = try allocateSequencesByID()
+		let folderCondition = folderID == nil ? "" : " AND folder_id = ?"
+		var values: [any SQLBindable] = [start]
+		if let folderID { values.append(folderID) }
 		try connection.run(
-			"UPDATE items SET meta_rev = meta_rev + 1, changed_seq = ? + id WHERE folder_id = ? AND deleted = 0",
-			[start, folderID])
+			"UPDATE items SET meta_rev = meta_rev + 1, changed_seq = ? + id WHERE deleted = 0\(folderCondition)", values)
+		return connection.changes
+	}
+
+	/// Existing system replicas cached their item metadata before it included the offline actions.
+	func refreshOfflineActionMetadata() throws(IndexError) -> Bool {
+		let key = "offline_action_metadata_v1"
+		guard try IndexStore.meta(connection, key) == nil else { return false }
+		let updated = try touchItems()
+		try IndexStore.setMeta(connection, key, "1")
+		return updated > 0
 	}
 
 	/// Publish the policy and capability changes for a pin and its descendants in the same transaction as the pin.

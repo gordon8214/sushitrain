@@ -38,18 +38,20 @@ const (
 	leaseRenewal       = time.Minute
 	maxManifestPage    = 1024
 	preparationWorkers = 4
-	// Blocks prepared at once across all representations, and representations kept (each holds a file open)
-	maxPreparing        = 16
-	maxRepresentations  = 512
-	unpinnedRetention   = 7 * 24 * time.Hour
-	blockWaitMinimum    = 60 * time.Second
-	blockMinimumRate    = 32 * 1024
-	contentCopyBuffer   = 1 << 20
-	metaTokenKey        = "token_key"
-	blockStatePending   = 0
-	blockStateFetching  = 1
-	blockStateReady     = 2
-	retryAfterPreparing = 1
+	// Bound preparation handles independently of the number of cached files. Charge small files for their
+	// bookkeeping and storage overhead so the cache is also bounded when the files are tiny.
+	maxPreparing          = 16
+	maxQueuedPreparations = 512
+	minimumSpoolCharge    = 64 << 10
+	unpinnedRetention     = 7 * 24 * time.Hour
+	blockWaitMinimum      = 60 * time.Second
+	blockMinimumRate      = 32 * 1024
+	contentCopyBuffer     = 1 << 20
+	metaTokenKey          = "token_key"
+	blockStatePending     = 0
+	blockStateFetching    = 1
+	blockStateReady       = 2
+	retryAfterPreparing   = 1
 )
 
 var errContentUnavailable = newAPIError(http.StatusServiceUnavailable, codeContentUnavailable,
@@ -62,8 +64,9 @@ type contentManager struct {
 	mutex    sync.Mutex
 	reps     map[string]*representation
 	reserved int64
-	// Limits preparation work across representations
-	preparing chan struct{}
+	// Limits preparation work across representations, including workers waiting their turn.
+	preparing        chan struct{}
+	preparationQueue chan struct{}
 }
 
 func newContentManager(s *Service, dir string) (*contentManager, error) {
@@ -75,7 +78,7 @@ func newContentManager(s *Service, dir string) (*contentManager, error) {
 		return nil, err
 	}
 	return &contentManager{s: s, dir: dir, reps: make(map[string]*representation),
-		preparing: make(chan struct{}, maxPreparing)}, nil
+		preparing: make(chan struct{}, maxPreparing), preparationQueue: make(chan struct{}, maxQueuedPreparations)}, nil
 }
 
 type representation struct {
@@ -94,7 +97,7 @@ type representation struct {
 	ready      int
 	failure    error
 	lastUsed   time.Time
-	spool      *os.File
+	removed    bool
 	cloned     bool
 	// Whether to read blocks from the local file; turned off when its bytes don't match
 	useLocal bool
@@ -132,8 +135,8 @@ func (m *contentManager) get(folder FolderInfo, file protocol.FileInfo) (*repres
 	id := contentIDOf(file)
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
-	if rep, ok := m.reps[id]; ok {
-		rep.touch()
+	if rep := m.cachedLocked(id); rep != nil {
+		rep.start()
 		return rep, nil
 	}
 	// Every path to content comes here; preparation relies on Syncthing's block layout
@@ -158,7 +161,7 @@ func (m *contentManager) get(folder FolderInfo, file protocol.FileInfo) (*repres
 		rep.localPath = filepath.Join(folder.NativePath, osutil.NativeFilename(file.Name))
 	}
 	if err := rep.open(); err != nil {
-		m.reserved -= file.Size
+		m.reserved -= m.spoolCharge(file.Size)
 		return nil, err
 	}
 	m.reps[id] = rep
@@ -166,13 +169,32 @@ func (m *contentManager) get(folder FolderInfo, file protocol.FileInfo) (*repres
 	return rep, nil
 }
 
-// reserveLocked accounts for a new representation, evicting unpinned ones to make room
+func (m *contentManager) cachedLocked(id string) *representation {
+	rep := m.reps[id]
+	if rep == nil {
+		return nil
+	}
+	// The host may clear its cache while the service runs. Rebuild from the leased content if it still exists.
+	if _, err := os.Stat(rep.spoolPath); errors.Is(err, os.ErrNotExist) {
+		m.removeLocked(rep)
+		return nil
+	}
+	rep.touch()
+	return rep
+}
+
+func (m *contentManager) spoolCharge(size int64) int64 {
+	return max(size, min(int64(minimumSpoolCharge), m.s.cfg.SpoolQuota))
+}
+
+// reserveLocked accounts for a new representation, evicting unpinned ones to make room.
 func (m *contentManager) reserveLocked(size int64) error {
 	quota := m.s.cfg.SpoolQuota
 	if size > quota {
 		return newAPIError(http.StatusInsufficientStorage, codeInsufficientStorage, "the file is larger than the content cache")
 	}
-	if m.reserved+size > quota || len(m.reps) >= maxRepresentations {
+	charge := m.spoolCharge(size)
+	if charge > quota-m.reserved {
 		pinned := m.pinnedContentIDs()
 		candidates := make([]*representation, 0, len(m.reps))
 		for _, rep := range m.reps {
@@ -182,17 +204,17 @@ func (m *contentManager) reserveLocked(size int64) error {
 		}
 		slices.SortFunc(candidates, func(a, b *representation) int { return a.usedAt().Compare(b.usedAt()) })
 		for _, rep := range candidates {
-			if m.reserved+size <= quota && len(m.reps) < maxRepresentations {
+			if charge <= quota-m.reserved {
 				break
 			}
 			m.removeLocked(rep)
 		}
 	}
-	if m.reserved+size > quota || len(m.reps) >= maxRepresentations {
+	if charge > quota-m.reserved {
 		return newAPIError(http.StatusInsufficientStorage, codeInsufficientStorage,
 			"the content cache is full of files being read")
 	}
-	m.reserved += size
+	m.reserved += charge
 	return nil
 }
 
@@ -218,7 +240,7 @@ func (m *contentManager) pinnedContentIDs() map[string]struct{} {
 
 func (m *contentManager) removeLocked(rep *representation) {
 	delete(m.reps, rep.id)
-	m.reserved -= rep.file.Size
+	m.reserved -= m.spoolCharge(rep.file.Size)
 	rep.close()
 }
 
@@ -262,13 +284,9 @@ func (rep *representation) open() error {
 	// Try a clone of the local file first: it takes no time or space, and its blocks are then verified in place
 	if rep.localPath != "" && rep.localMatches() {
 		if err := cloneFile(rep.localPath, rep.spoolPath); err == nil {
-			f, err := sharedfile.OpenFile(rep.spoolPath, os.O_RDWR, 0)
-			if err == nil {
-				if stat, err := f.Stat(); err == nil && stat.Size() == rep.file.Size {
-					rep.spool, rep.cloned = f, true
-					return nil
-				}
-				f.Close()
+			if stat, err := os.Stat(rep.spoolPath); err == nil && stat.Size() == rep.file.Size {
+				rep.cloned = true
+				return nil
 			}
 			_ = os.Remove(rep.spoolPath)
 		}
@@ -277,14 +295,24 @@ func (rep *representation) open() error {
 	if err != nil {
 		return err
 	}
-	if err := f.Truncate(rep.file.Size); err != nil {
-		f.Close()
+	truncateErr := f.Truncate(rep.file.Size)
+	if err := errors.Join(truncateErr, f.Close()); err != nil {
 		_ = os.Remove(rep.spoolPath)
 		return err
 	}
-	rep.spool = f
 	rep.useLocal = rep.localPath != "" && rep.localMatches()
 	return nil
+}
+
+// Open the verified spool only for preparation or streaming. Hold the lock until the handle is open so a stale
+// representation cannot open a new file at the same path after eviction.
+func (rep *representation) openSpool(flags int) (*os.File, error) {
+	rep.mutex.Lock()
+	defer rep.mutex.Unlock()
+	if rep.removed {
+		return nil, errContentUnavailable
+	}
+	return sharedfile.OpenFile(rep.spoolPath, flags, 0)
 }
 
 // localMatches reports whether the local file looks like the version being prepared
@@ -304,13 +332,7 @@ func (rep *representation) localMatches() bool {
 func (rep *representation) close() {
 	rep.mutex.Lock()
 	defer rep.mutex.Unlock()
-	if rep.failure == nil {
-		rep.failure = errors.New("representation removed")
-	}
-	if rep.spool != nil {
-		rep.spool.Close()
-		rep.spool = nil
-	}
+	rep.removed = true
 	_ = os.Remove(rep.spoolPath)
 	rep.broadcastLocked()
 }
@@ -320,15 +342,30 @@ func (rep *representation) broadcastLocked() {
 	rep.changed = make(chan struct{})
 }
 
-func (rep *representation) start() {
+func (rep *representation) start() bool {
 	rep.mutex.Lock()
 	defer rep.mutex.Unlock()
-	if rep.ready == len(rep.state) {
-		return
+	if rep.removed || rep.failure != nil || rep.ready == len(rep.state) {
+		return false
+	}
+	if rep.workers == 0 {
+		select {
+		case rep.m.preparationQueue <- struct{}{}:
+		default:
+			return false
+		}
 	}
 	for rep.workers < preparationWorkers {
 		rep.workers++
 		go rep.work()
+	}
+	return true
+}
+
+func (rep *representation) stopWorkerLocked() {
+	rep.workers--
+	if rep.workers == 0 {
+		<-rep.m.preparationQueue
 	}
 }
 
@@ -336,8 +373,8 @@ func (rep *representation) start() {
 func (rep *representation) next() (int, bool) {
 	rep.mutex.Lock()
 	defer rep.mutex.Unlock()
-	if rep.failure != nil {
-		rep.workers--
+	if rep.removed || rep.failure != nil {
+		rep.stopWorkerLocked()
 		return 0, false
 	}
 	for len(rep.priority) > 0 {
@@ -354,7 +391,7 @@ func (rep *representation) next() (int, bool) {
 			return index, true
 		}
 	}
-	rep.workers--
+	rep.stopWorkerLocked()
 	return 0, false
 }
 
@@ -381,7 +418,7 @@ func (rep *representation) work() {
 			if rep.failure == nil {
 				rep.failure = err
 			}
-			rep.workers--
+			rep.stopWorkerLocked()
 		} else {
 			rep.state[index] = blockStateReady
 			rep.ready++
@@ -404,12 +441,14 @@ func (rep *representation) work() {
 // prepareBlock puts a verified copy of a block in the spool file
 func (rep *representation) prepareBlock(ctx context.Context, index int) error {
 	block := rep.file.Blocks[index]
-	rep.mutex.Lock()
-	spool, cloned, useLocal := rep.spool, rep.cloned, rep.useLocal
-	rep.mutex.Unlock()
-	if spool == nil {
-		return errors.New("representation removed")
+	spool, err := rep.openSpool(os.O_RDWR)
+	if err != nil {
+		return err
 	}
+	defer spool.Close()
+	rep.mutex.Lock()
+	cloned, useLocal := rep.cloned, rep.useLocal
+	rep.mutex.Unlock()
 	if cloned {
 		buf := make([]byte, block.Size)
 		if _, err := spool.ReadAt(buf, block.Offset); err == nil && verifyBlock(buf, block) == nil {
@@ -461,6 +500,10 @@ func (rep *representation) waitFor(ctx context.Context, index int) error {
 	retried := false
 	for {
 		rep.mutex.Lock()
+		if rep.removed {
+			rep.mutex.Unlock()
+			return errContentUnavailable
+		}
 		state := rep.state[index]
 		failure := rep.failure
 		if state == blockStateReady {
@@ -481,13 +524,15 @@ func (rep *representation) waitFor(ctx context.Context, index int) error {
 		}
 		changed := rep.changed
 		rep.mutex.Unlock()
-		rep.start()
+		wait := time.Until(deadline)
+		if !rep.start() {
+			wait = min(wait, 250*time.Millisecond)
+		}
 		select {
 		case <-changed:
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(time.Until(deadline)):
-			return errContentUnavailable
+		case <-time.After(wait):
 		}
 		if time.Now().After(deadline) {
 			return errContentUnavailable
@@ -653,10 +698,9 @@ func (s *Service) leaseForRequest(r *http.Request, p principal) (leaseRow, folde
 // index still has the leased content.
 func (s *Service) representationFor(l leaseRow, access folderAccess) (*representation, protocol.FileInfo, error) {
 	s.content.mutex.Lock()
-	rep, ok := s.content.reps[l.contentID]
+	rep := s.content.cachedLocked(l.contentID)
 	s.content.mutex.Unlock()
-	if ok {
-		rep.touch()
+	if rep != nil {
 		return rep, rep.file, nil
 	}
 	file, ok, err := s.backend.GlobalFile(l.folder, l.path)
@@ -732,6 +776,11 @@ func (s *Service) handleContent(w http.ResponseWriter, r *http.Request, p princi
 	if err := rep.waitFor(r.Context(), first); err != nil {
 		return err
 	}
+	spool, err := rep.openSpool(os.O_RDONLY)
+	if err != nil {
+		return err
+	}
+	defer spool.Close()
 	w.WriteHeader(status)
 	buf := make([]byte, min(contentCopyBuffer, end-start))
 	for offset := start; offset < end; {
@@ -744,12 +793,6 @@ func (s *Service) handleContent(w http.ResponseWriter, r *http.Request, p princi
 		blockEnd := min(end, block.Offset+int64(block.Size))
 		for offset < blockEnd {
 			n := min(int64(len(buf)), blockEnd-offset)
-			rep.mutex.Lock()
-			spool := rep.spool
-			rep.mutex.Unlock()
-			if spool == nil {
-				panic(http.ErrAbortHandler)
-			}
 			read, err := spool.ReadAt(buf[:n], offset)
 			if err != nil && !(errors.Is(err, io.EOF) && int64(read) == n) {
 				panic(http.ErrAbortHandler)

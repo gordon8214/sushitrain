@@ -27,6 +27,22 @@ extension IndexStore {
 		}
 	}
 
+	/// Publishes the offline action state to existing system replicas once per index.
+	public func refreshOfflineActionMetadata() throws(IndexError) -> Bool {
+		try write { writer throws(IndexError) in try writer.refreshOfflineActionMetadata() }
+	}
+
+	/// A previous version recorded File Provider's acknowledgment before caching the file's bytes. Queue those
+	/// versions again when upgrading to verified offline downloads.
+	public func retryUnverifiedOfflineDownloads() throws(IndexError) {
+		try transaction { connection throws(IndexError) in
+			let key = "verified_offline_downloads_v1"
+			guard try Self.meta(connection, key) == nil else { return }
+			try connection.run("DELETE FROM offline_downloads")
+			try Self.setMeta(connection, key, "1")
+		}
+	}
+
 	/// Pins follow item IDs across moves and changes of name. Children inherit the nearest pinned ancestor.
 	public func offlinePins(of itemIDs: [Int64]) throws(IndexError) -> [Int64: OfflinePin] {
 		guard !itemIDs.isEmpty else { return [:] }
@@ -59,8 +75,12 @@ extension IndexStore {
 		}
 	}
 
-	/// Requests only for item revisions that the File Provider working set has delivered.
-	public func offlineDownloads(rootID: Int64, after path: String?, through anchor: SyncAnchor, limit: Int)
+	/// Lists pinned revisions through the given anchor. The provider skips acknowledged requests. A client inspecting
+	/// the replica can instead include every revision changed since its last inspection, including acknowledged ones.
+	public func offlineDownloads(
+		rootID: Int64, after path: String?, through anchor: SyncAnchor, limit: Int,
+		includingRequestedSince sequence: Int64? = nil
+	)
 		throws(IndexError) -> [IndexItem]
 	{
 		try withConnection { connection throws(IndexError) in
@@ -95,9 +115,9 @@ extension IndexStore {
 					SELECT \(Self.itemColumns) FROM items
 					WHERE folder_id = ? AND deleted = 0 AND pending = 0 AND kind != ? AND changed_seq <= ?
 					AND \(condition)
-					AND changed_seq > COALESCE((SELECT requested_seq FROM offline_downloads WHERE item_id = items.id), 0)
+					AND changed_seq > COALESCE(?, (SELECT requested_seq FROM offline_downloads WHERE item_id = items.id), 0)
 					ORDER BY path LIMIT ?
-					""", values + [limit], Self.item)
+					""", values + [sequence, limit], Self.item)
 			}
 		}
 	}

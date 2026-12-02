@@ -66,8 +66,13 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
 		self.remote = context.map { RemoteProvider(context: $0, domain: domain) }
 		super.init()
 		let refreshedPackages = (try? context?.store.refreshPackageMetadata()) ?? 0
+		let refreshedOfflineActions = (try? context?.store.refreshOfflineActionMetadata()) ?? false
+		#if os(iOS)
+			do { try context?.store.retryUnverifiedOfflineDownloads() }
+			catch { log.error("Could not requeue previous offline downloads: \(error.localizedDescription)") }
+		#endif
 		remote?.start()
-		if refreshedPackages > 0 {
+		if refreshedPackages > 0 || refreshedOfflineActions {
 			remote?.signalWorkingSet()
 		}
 		if context != nil {

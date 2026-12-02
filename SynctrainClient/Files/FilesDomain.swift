@@ -25,10 +25,15 @@ import SynctrainFileProviderKit
 	@ObservationIgnored private var observers: [any NSObjectProtocol] = []
 	@ObservationIgnored private var indexObserver: SharedNotificationObserver? = nil
 
+	#if os(iOS)
+		@ObservationIgnored private var replicaTask: Task<Void, Never>?
+		@ObservationIgnored private var replicaAnchor: SyncAnchor?
+	#endif
+
 	private init() {
 		// Only the app's own views need to know: the extension tells the system itself
 		indexObserver = SharedNotificationObserver(.indexChanged) {
-			Task { @MainActor in FilesDomain.shared.indexRevision &+= 1 }
+			Task { @MainActor in FilesDomain.shared.indexDidChange() }
 		}
 		let center = NotificationCenter.default
 		observers.append(
@@ -69,6 +74,8 @@ import SynctrainFileProviderKit
 		do {
 			try await NSFileProviderManager.add(Self.domain)
 			lastError = nil
+			// Wake existing locations so File Provider picks up metadata changes after an app update.
+			signalWorkingSet()
 		}
 		catch {
 			Log.warn("Could not register the File Provider domain: \(error.localizedDescription)")
@@ -121,11 +128,54 @@ import SynctrainFileProviderKit
 		do {
 			let domains = try await NSFileProviderManager.domains()
 			isEnabled = domains.first { $0.identifier.rawValue == SharedContainer.domainIdentifier }?.userEnabled
+			#if os(iOS)
+				if isEnabled == true {
+					materializeOfflinePins()
+				}
+				else {
+					replicaTask?.cancel()
+					replicaAnchor = nil
+				}
+			#endif
 		}
 		catch {
 			Log.warn("Could not query File Provider domains: \(error.localizedDescription)")
 		}
 	}
+
+	#if os(iOS)
+		/// Resume pins created by an earlier release or interrupted when the Files action closed.
+		func materializeOfflinePins() {
+			guard replicaTask == nil, let store = RemoteEnvironment.shared?.store, let manager else { return }
+			replicaTask = Task {
+				defer { replicaTask = nil }
+				do {
+					while !Task.isCancelled {
+						let anchor = try store.currentAnchor()
+						guard anchor != replicaAnchor else { return }
+						let afterSequence = replicaAnchor?.generation == anchor.generation ? replicaAnchor?.sequence ?? 0 : 0
+						var after: Int64 = 0
+						var completed = true
+						while let root = try store.offlinePinRoots(after: after, limit: 1).first {
+							try Task.checkCancellation()
+							do {
+								try await OfflineReplica.materialize(
+									root: root, store: store, manager: manager, through: anchor, since: afterSequence)
+							}
+							catch {
+								Log.warn("Could not finish a pinned Files download: \(error.localizedDescription)")
+								completed = false
+							}
+							after = root
+						}
+						guard completed, !Task.isCancelled else { return }
+						replicaAnchor = anchor
+					}
+				}
+				catch { Log.warn("Could not list offline pins: \(error.localizedDescription)") }
+			}
+		}
+	#endif
 
 	/// Removes the location (and the system's copy of its files) and sets it up again. Files on the gateways are not
 	/// affected. Changes the system has not handed to the extension yet are lost on iOS (see `pendingItemCount`), and
@@ -281,6 +331,13 @@ import SynctrainFileProviderKit
 		}
 	}
 
+	private func indexDidChange() {
+		indexRevision &+= 1
+		#if os(iOS)
+			if isEnabled == true { materializeOfflinePins() }
+		#endif
+	}
+
 	/// Tells the system to fetch changes from the extension, after a short delay to coalesce updates
 	func signalWorkingSet() {
 		signalTask?.cancel()
@@ -289,7 +346,7 @@ import SynctrainFileProviderKit
 			if Task.isCancelled {
 				return
 			}
-			indexRevision &+= 1
+			indexDidChange()
 			do {
 				try await manager?.signalEnumerator(for: .workingSet)
 			}

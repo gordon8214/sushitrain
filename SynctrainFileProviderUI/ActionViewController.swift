@@ -54,12 +54,18 @@ final class ActionViewController: FPUIActionExtensionViewController {
 				context.cancelRequest(withError: Self.error(.failed))
 				return
 			}
+			if enabled { host(ProgressView("Downloading…")) }
 			Task {
 				do {
 					try await Self.setOfflinePins(enabled, identifiers: identifiers, in: domain)
 					context.completeRequest()
 				}
 				catch {
+					for child in children {
+						child.willMove(toParent: nil)
+						child.view.removeFromSuperview()
+						child.removeFromParent()
+					}
 					host(
 						ErrorView(message: error.localizedDescription) {
 							context.cancelRequest(withError: Self.error(.failed))
@@ -91,6 +97,12 @@ final class ActionViewController: FPUIActionExtensionViewController {
 			catch {
 				// The pin is saved. The next provider refresh will publish it.
 				log.warning("Could not notify File Provider about offline pins: \(error.localizedDescription)")
+			}
+			if enabled {
+				let anchor = try store.currentAnchor()
+				for id in itemIDs {
+					try await OfflineReplica.materialize(root: id, store: store, manager: manager, through: anchor)
+				}
 			}
 		}
 	#endif

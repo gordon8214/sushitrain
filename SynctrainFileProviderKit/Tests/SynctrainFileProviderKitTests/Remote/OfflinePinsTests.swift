@@ -9,6 +9,24 @@ import Testing
 @testable import SynctrainFileProviderKit
 
 @Suite struct OfflinePinsTests {
+	@Test func upgradePublishesOfflineActionMetadataForExistingItemsOnce() throws {
+		let store = try makeRemoteStore()
+		try store.snapshot([remoteRoot, remoteDirectory("itm_notes", "Notes"), remoteFile("itm_file", "Other.txt")])
+		let folder = try #require(try store.item(folderID: "docs", path: "Notes"))
+		let existingAnchor = try store.currentAnchor()
+
+		#expect(try store.refreshOfflineActionMetadata())
+		let changes = try store.changes(since: existingAnchor, limit: 10)
+		#expect(Set(changes.updated.map(\.path)) == ["", "Notes", "Other.txt"])
+		#expect(changes.deleted.isEmpty)
+		let refreshed = try #require(changes.updated.first { $0.id == folder.id })
+		#expect(refreshed.fileProviderIdentifier == folder.fileProviderIdentifier)
+		#expect(refreshed.contentRevision == folder.contentRevision)
+		#expect(refreshed.metadataRevision == folder.metadataRevision + 1)
+		#expect(try !store.refreshOfflineActionMetadata())
+		#expect(try store.currentAnchor() == changes.anchor)
+	}
+
 	@Test func folderPinsPublishDescendantsAndQueueNewVersions() throws {
 		let store = try makeRemoteStore()
 		try store.snapshot([
@@ -36,6 +54,10 @@ import Testing
 		}
 		#expect(try store.offlineDownloads(rootID: folder.id, after: nil, through: published, limit: 10).isEmpty)
 
+		let replica = try store.offlineDownloads(
+			rootID: folder.id, after: nil, through: published, limit: 10, includingRequestedSince: 0)
+		#expect(replica.map(\.path) == paths)
+
 		try store.changes([
 			remoteFile("itm_file", "Notes/2026/today.txt", parent: "itm_nested", rev: "new", content: "xyz"),
 			remoteFile("itm_new", "Notes/2026/tomorrow.txt", parent: "itm_nested"),
@@ -44,6 +66,9 @@ import Testing
 		let updated = try store.currentAnchor()
 		let newDownloads = try store.offlineDownloads(rootID: folder.id, after: nil, through: updated, limit: 10)
 		#expect(newDownloads.map(\.path) == ["Notes/2026/today.txt", "Notes/2026/tomorrow.txt"])
+		let changedReplica = try store.offlineDownloads(
+			rootID: folder.id, after: nil, through: updated, limit: 10, includingRequestedSince: published.sequence)
+		#expect(changedReplica == newDownloads)
 		try store.recordOfflineDownloadRequest(file, through: published)
 		#expect(try store.offlineDownloads(rootID: folder.id, after: nil, through: updated, limit: 10) == newDownloads)
 		try store.reset()
@@ -52,6 +77,28 @@ import Testing
 		}
 		let rebuilt = try store.currentAnchor()
 		#expect(try store.offlineDownloads(rootID: folder.id, after: nil, through: rebuilt, limit: 10).count == 4)
+	}
+
+	@Test func upgradeRequeuesAcknowledgedDownloadsOnceWithoutRemovingPins() throws {
+		let store = try makeRemoteStore()
+		try store.snapshot([
+			remoteRoot, remoteDirectory("itm_notes", "Notes"),
+			remoteFile("itm_file", "Notes/One.txt", parent: "itm_notes"),
+		])
+		let folder = try #require(try store.item(folderID: "docs", path: "Notes"))
+		try store.setOfflinePins(true, itemIDs: [folder.id])
+		let anchor = try store.currentAnchor()
+		let requests = try store.offlineDownloads(rootID: folder.id, after: nil, through: anchor, limit: 10)
+		#expect(requests.count == 2)
+		for item in requests { try store.recordOfflineDownloadRequest(item, through: anchor) }
+		#expect(try store.offlineDownloads(rootID: folder.id, after: nil, through: anchor, limit: 10).isEmpty)
+
+		try store.retryUnverifiedOfflineDownloads()
+		#expect(try store.offlinePins(of: [folder.id]) == [folder.id: .explicit])
+		#expect(try store.offlineDownloads(rootID: folder.id, after: nil, through: anchor, limit: 10) == requests)
+		for item in requests { try store.recordOfflineDownloadRequest(item, through: anchor) }
+		try store.retryUnverifiedOfflineDownloads()
+		#expect(try store.offlineDownloads(rootID: folder.id, after: nil, through: anchor, limit: 10).isEmpty)
 	}
 
 	@Test func pinsFollowMovesAndKeepSharedCachedContentUntilReleased() throws {

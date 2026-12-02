@@ -62,7 +62,9 @@ func TestCacheDirHoldsTheSpoolAndThumbnails(t *testing.T) {
 	if err := rep.open(); err != nil {
 		t.Fatalf("spool after the cache was cleared: %v", err)
 	}
-	rep.spool.Close()
+	if data, err := os.ReadFile(rep.spoolPath); err != nil || len(data) != 4 {
+		t.Fatalf("spool after reopening: %d bytes, %v", len(data), err)
+	}
 }
 
 func TestCacheDirDefaultsToHome(t *testing.T) {
