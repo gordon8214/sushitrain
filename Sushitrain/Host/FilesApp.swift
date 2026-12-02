@@ -80,7 +80,7 @@
 				NSApp.activate()
 			}
 
-			MenuBarExtra("Synctrain", systemImage: "folder", isInserted: $presence.inMenuBar) {
+			MenuBarExtra("Synctrain", image: .trayTrain, isInserted: $presence.inMenuBar) {
 				CrashNoticeMenuItems()
 				Button("Open Synctrain", systemImage: "macwindow") {
 					AppWindowPresentation.open {

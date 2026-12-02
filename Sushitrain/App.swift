@@ -466,7 +466,7 @@ struct SushitrainApp: App {
 		@State private var folders: [SushitrainFolder] = []
 
 		var body: some Scene {
-			MenuBarExtra("Synctrain", systemImage: appState.engineStatus.symbol, isInserted: $presence.inMenuBar) {
+			MenuBarExtra("Synctrain", image: appState.engineStatus.menuBarIcon, isInserted: $presence.inMenuBar) {
 				Text(verbatim: appState.engineStatus.menuLine)
 				CrashNoticeMenuItems()
 

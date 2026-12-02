@@ -46,7 +46,7 @@ private func status(
 
 @Test func failedItemsAreAnErrorBelowAStoppedFolder() {
 	#expect(status(foldersWithFailedItems: ["Photos"]) == .failedItems(folders: ["Photos"]))
-	#expect(status(foldersWithFailedItems: ["Photos"]).symbol == "exclamationmark.triangle.fill")
+	#expect(status(foldersWithFailedItems: ["Photos"]).indicator == .error)
 	#expect(
 		status(foldersWithErrors: ["Documents"], foldersWithFailedItems: ["Photos"]) == .folderErrors(folders: ["Documents"]))
 }
@@ -78,10 +78,9 @@ private func status(
 	#expect(message.hasSuffix("…"))
 }
 
-@Test func eachStateHasItsOwnSymbol() {
+@Test func menuBarIndicatorsDistinguishEngineStates() {
 	let states: [EngineStatus] = [.starting, .failed(message: ""), .devicesPaused, .offline, .syncing, .upToDate]
-	#expect(Set(states.map(\.symbol)).count == states.count)
-	// The two kinds of error and of pause look the same, the first line of the menu tells them apart
-	#expect(EngineStatus.folderErrors(folders: ["Documents"]).symbol == EngineStatus.failed(message: "").symbol)
-	#expect(EngineStatus.foldersPaused.symbol == EngineStatus.devicesPaused.symbol)
+	#expect(states.map(\.indicator) == [.starting, .error, .paused, .offline, .syncing, .upToDate])
+	#expect(EngineStatus.folderErrors(folders: ["Documents"]).indicator == .error)
+	#expect(EngineStatus.foldersPaused.indicator == .paused)
 }

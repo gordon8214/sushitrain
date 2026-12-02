@@ -10,6 +10,17 @@
 	@preconcurrency import SushitrainCore
 
 	extension EngineStatus {
+		var menuBarIcon: ImageResource {
+			switch indicator {
+			case .starting: return .trayStarting
+			case .error: return .trayError
+			case .paused: return .trayPaused
+			case .offline: return .trayOffline
+			case .syncing: return .traySyncing
+			case .upToDate: return .trayUpToDate
+			}
+		}
+
 		/// The first line of the menu bar menu: which engine this is and what it is doing
 		var menuLine: String {
 			let engine = "Syncthing \(SushitrainVersion())"

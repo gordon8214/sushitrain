@@ -50,6 +50,7 @@ cp "$root/Linux/synctrain" "$stage/synctrain"
 if [[ "$desktops" == *gnome* ]]; then cp "$core"/build/linux-"$LINUX_ARCH"/{synctrain-gtk,libsynctrain-nautilus.so} "$stage/"; fi
 if [[ "$desktops" == *kde* ]]; then cp -a "$core/build/linux-$LINUX_ARCH/kde-stage" "$stage/kde-stage"; fi
 cp "$root"/Linux/systemd/*.service "$root"/Linux/com.gordonbyrnes.Synctrain.{desktop,metainfo.xml} \
+	"$root/Linux/com.gordonbyrnes.Synctrain-tray-symbolic.svg" \
 	"$root/LICENSE" "$root/Docs/linux.md" "$root/Docs/mcp.md" "$root/Docs/mcp-acceptance.md" "$stage/"
 cp "$root/Docs/logo.png" "$stage/com.gordonbyrnes.Synctrain.png"
 cp "$core/notices.html" "$stage/GoNotices.html"

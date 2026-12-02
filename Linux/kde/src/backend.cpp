@@ -629,7 +629,7 @@ void Backend::setupTray() {
   }
   tray = std::make_unique<KStatusNotifierItem>("Synctrain", this);
   tray->setTitle("Synctrain");
-  tray->setIconByName("com.gordonbyrnes.Synctrain");
+  tray->setIconByName("com.gordonbyrnes.Synctrain-tray-symbolic");
   tray->setStatus(KStatusNotifierItem::Active);
   tray->setStandardActionsEnabled(false);
   auto *menu = new QMenu;

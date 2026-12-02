@@ -6,6 +6,15 @@
 
 /// What the engine is doing as a whole, which the Mac's menu bar icon and the first line of its menu show
 public enum EngineStatus: Equatable, Sendable {
+	public enum Indicator: Equatable, Sendable {
+		case starting
+		case error
+		case paused
+		case offline
+		case syncing
+		case upToDate
+	}
+
 	/// Not running yet, or restarting
 	case starting
 	case failed(message: String)
@@ -54,16 +63,15 @@ public enum EngineStatus: Equatable, Sendable {
 		}
 	}
 
-	/// An SF Symbol that stays legible as a template image at menu bar size. Each state has its own, chosen by shape: a
-	/// badge or a detail doesn't survive that size, and the menu bar shows them in one color.
-	public var symbol: String {
+	/// The menu bar groups errors and pauses by shape, with more detail in the menu text.
+	public var indicator: Indicator {
 		switch self {
-		case .starting: return "hourglass"
-		case .failed, .folderErrors, .failedItems: return "exclamationmark.triangle.fill"
-		case .devicesPaused, .foldersPaused: return "pause.circle.fill"
-		case .offline: return "folder"
-		case .syncing: return "arrow.triangle.2.circlepath"
-		case .upToDate: return "folder.fill"
+		case .starting: return .starting
+		case .failed, .folderErrors, .failedItems: return .error
+		case .devicesPaused, .foldersPaused: return .paused
+		case .offline: return .offline
+		case .syncing: return .syncing
+		case .upToDate: return .upToDate
 		}
 	}
 

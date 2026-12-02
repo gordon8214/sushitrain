@@ -147,6 +147,7 @@
         { "path": "Info.plist" },
         { "path": "Intents.swift", "target-membership": [ "Synctrain/compile-sources" ] },
         { "path": "MaintenanceManager.swift", "target-membership": [ "Synctrain/compile-sources" ] },
+        { "path": "MenuBarAssets.xcassets", "target-membership": [ "Synctrain/resources" ] },
         { "path": "<PROJECT>/SushitrainCore/notices.html", "target-membership": [ "Synctrain/resources" ] },
         {
           "kind": "group",

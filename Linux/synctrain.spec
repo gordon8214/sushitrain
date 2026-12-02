@@ -75,6 +75,8 @@ install -Dm644 %{_sourcedir}/com.gordonbyrnes.Synctrain.metainfo.xml \
 	%{buildroot}%{_metainfodir}/com.gordonbyrnes.Synctrain.metainfo.xml
 install -Dm644 %{_sourcedir}/com.gordonbyrnes.Synctrain.png \
 	%{buildroot}%{_datadir}/icons/hicolor/256x256/apps/com.gordonbyrnes.Synctrain.png
+install -Dm644 %{_sourcedir}/com.gordonbyrnes.Synctrain-tray-symbolic.svg \
+	%{buildroot}%{_datadir}/icons/hicolor/scalable/apps/com.gordonbyrnes.Synctrain-tray-symbolic.svg
 install -Dm644 %{_sourcedir}/LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
 install -Dm644 %{_sourcedir}/linux.md %{buildroot}%{_docdir}/%{name}/linux.md
 
@@ -125,3 +127,4 @@ install -Dm644 %{_sourcedir}/GoNotices.html %{buildroot}%{_docdir}/%{name}/GoNot
 %{_datadir}/applications/com.gordonbyrnes.Synctrain.desktop
 %{_metainfodir}/com.gordonbyrnes.Synctrain.metainfo.xml
 %{_datadir}/icons/hicolor/256x256/apps/com.gordonbyrnes.Synctrain.png
+%{_datadir}/icons/hicolor/scalable/apps/com.gordonbyrnes.Synctrain-tray-symbolic.svg

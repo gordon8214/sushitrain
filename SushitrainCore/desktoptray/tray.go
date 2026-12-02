@@ -72,7 +72,7 @@ func New(actions []Action) (*Tray, error) {
 		t.Close()
 		return nil, err
 	}
-	t.properties, err = prop.Export(conn, "/StatusNotifierItem", prop.Map{itemInterface: {"Category": {Value: "ApplicationStatus"}, "Id": {Value: "synctrain"}, "Title": {Value: "Synctrain"}, "Status": {Value: "Active", Emit: prop.EmitTrue}, "IconName": {Value: "com.gordonbyrnes.Synctrain"}, "IconPixmap": {Value: []Pixmap{}}, "WindowId": {Value: uint32(0)}, "OverlayIconName": {Value: ""}, "OverlayIconPixmap": {Value: []Pixmap{}}, "AttentionIconName": {Value: ""}, "AttentionIconPixmap": {Value: []Pixmap{}}, "ToolTip": {Value: ToolTip{Title: "Synctrain", Pixmaps: []Pixmap{}}}, "ItemIsMenu": {Value: false}, "Menu": {Value: dbus.ObjectPath("/MenuBar")}}})
+	t.properties, err = prop.Export(conn, "/StatusNotifierItem", prop.Map{itemInterface: {"Category": {Value: "ApplicationStatus"}, "Id": {Value: "synctrain"}, "Title": {Value: "Synctrain"}, "Status": {Value: "Active", Emit: prop.EmitTrue}, "IconName": {Value: "com.gordonbyrnes.Synctrain-tray-symbolic"}, "IconPixmap": {Value: []Pixmap{}}, "WindowId": {Value: uint32(0)}, "OverlayIconName": {Value: ""}, "OverlayIconPixmap": {Value: []Pixmap{}}, "AttentionIconName": {Value: ""}, "AttentionIconPixmap": {Value: []Pixmap{}}, "ToolTip": {Value: ToolTip{Title: "Synctrain", Pixmaps: []Pixmap{}}}, "ItemIsMenu": {Value: false}, "Menu": {Value: dbus.ObjectPath("/MenuBar")}}})
 	if err != nil {
 		t.Close()
 		return nil, err

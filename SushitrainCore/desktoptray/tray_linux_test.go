@@ -73,6 +73,13 @@ func TestTrayWithoutHostThenHostRestart(t *testing.T) {
 		t.Fatal("tray did not register with a newly available host")
 	}
 	item := host.Object(name, "/StatusNotifierItem")
+	var icon dbus.Variant
+	if err = item.CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, itemInterface, "IconName").Store(&icon); err != nil {
+		t.Fatal(err)
+	}
+	if icon.Value() != "com.gordonbyrnes.Synctrain-tray-symbolic" {
+		t.Fatalf("expected the symbolic tray icon, got %v", icon)
+	}
 	if err = item.CallWithContext(ctx, itemInterface+".Activate", 0, int32(0), int32(0)).Err; err != nil {
 		t.Fatal(err)
 	}

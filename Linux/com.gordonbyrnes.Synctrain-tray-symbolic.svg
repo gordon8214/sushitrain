@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- Plasma replaces this color with its panel foreground. GNOME tints the symbolic image by name. -->
+  <style id="current-color-scheme" type="text/css">
+    .ColorScheme-Text { color: #232629; }
+  </style>
+  <g class="ColorScheme-Text" fill="currentColor">
+    <path d="M6 12 8 5 13 7 12 12Z M13 12 15 5 20 7 19 12Z M20 12 22 5 27 7 26 12Z"/>
+    <path d="M2 14H30L28 23H4Z"/>
+    <circle cx="9.5" cy="24.5" r="3.5"/>
+    <circle cx="22.5" cy="24.5" r="3.5"/>
+  </g>
+</svg>

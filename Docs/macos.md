@@ -867,24 +867,29 @@ The app menu and the menu bar menu have what Syncthing.app's menu has:
 
 ## Menu bar status
 
-The menu bar icon says what the engine is doing, and the first line of its menu says it in words, after the engine's
-version. The first row that applies wins (`EngineStatus`):
+The menu bar shows the SushiTrain railcar with a mark for the current engine status. The first line of its menu
+gives the details after the engine's version. The first row that applies wins (`EngineStatus`):
 
 | Icon | First line says | When |
 | --- | --- | --- |
-| `exclamationmark.triangle.fill` | Error, with the message | The engine failed |
-| `hourglass` | Starting… | The engine isn't running yet, or restarts |
-| `exclamationmark.triangle.fill` | Error in, with the folder | A folder stopped on an error, such as its path being gone |
-| `exclamationmark.triangle.fill` | Failed items in, with the folder | A folder that runs could not scan or synchronize some items |
-| `pause.circle.fill` | All devices are paused | Every other device is paused, by the user or by the app while connectivity is turned off |
-| `pause.circle.fill` | All folders are paused | Every folder is paused |
-| `folder` | Not connected | No other device is connected |
-| `arrow.triangle.2.circlepath` | Synchronizing... | Files are going to or from another device. Scanning doesn't count. |
-| `folder.fill` | Up to date | None of the above |
+| Exclamation mark | Error, with the message | The engine failed |
+| Hourglass | Starting… | The engine isn't running yet, or restarts |
+| Exclamation mark | Error in, with the folder | A folder stopped on an error, such as its path being gone |
+| Exclamation mark | Failed items in, with the folder | A folder that runs could not scan or synchronize some items |
+| Pause bars | All devices are paused | Every other device is paused, by the user or by the app while connectivity is turned off |
+| Pause bars | All folders are paused | Every folder is paused |
+| Minus in a circle | Not connected | No other device is connected |
+| Two arrows | Synchronizing... | Files are going to or from another device. Scanning doesn't count. |
+| Check mark | Up to date | None of the above |
 
 The status follows the engine's events, with no polling: each one has `AppState` read the engine again, and the
 `MenuBarExtra` follows the result. `MenuBarExtra` has no tooltip, so what Syncthing.app shows in one is on that first line.
-Files in Finder mode has no engine, so its icon doesn't change.
+Files in Finder mode always shows the plain railcar.
+
+Keep the railcar outline in sync across the [Windows tray generator](../Windows/tools/make-tray-assets.ps1),
+the [Linux tray SVG](../Linux/com.gordonbyrnes.Synctrain-tray-symbolic.svg), and all seven
+[macOS tray templates](../Sushitrain/MenuBarAssets.xcassets). The macOS templates scale the same outline to fit
+the menu bar and add the status mark where needed.
 
 ## Signing and releasing
 
