@@ -73,8 +73,8 @@
         }
       }
     },
-    "Keep on This Device" : {
-      "comment" : "Name of a File Provider action in the Files app",
+    "Keep Downloaded" : {
+      "comment" : "Name of an offline File Provider action in Finder",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
@@ -223,8 +223,8 @@
         }
       }
     },
-    "Stop Keeping on This Device" : {
-      "comment" : "Name of a File Provider action in the Files app",
+    "Stop Keeping Downloaded" : {
+      "comment" : "Name of an offline File Provider action in Finder",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {

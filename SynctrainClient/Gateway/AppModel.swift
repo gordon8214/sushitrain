@@ -68,7 +68,13 @@ import SynctrainFileProviderKit
 				ContentOpener.removeViewingCopies()
 				HistoryBrowserModel.removeLeftovers()
 			#endif
-			Task.detached(priority: .utility) { environment.storage.trimContent(toBytes: CacheSettings.limit) }
+			Task.detached(priority: .utility) {
+				#if os(iOS)
+					environment.storage.trimContent(toBytes: CacheSettings.limit, protectingPinsIn: environment.store)
+				#else
+					environment.storage.trimContent(toBytes: CacheSettings.limit)
+				#endif
+			}
 			#if os(macOS)
 				// A Mac can stay up for weeks, and the extension doesn't trim what it downloads
 				cacheTrim?.cancel()

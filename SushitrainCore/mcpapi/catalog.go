@@ -214,8 +214,8 @@ func Catalog() []Tool {
 	} {
 		add(op.name, "Manage the local gateway: "+op.name+".", op.args, op.read, op.destructive, false, route(op.method, op.fields), none)
 	}
-	add("file_pin", "Keep or release on-demand content through the platform provider.", "item:integer node:integer? keep:boolean", false, false, true, none, route("mcp.files.keep", "item=Item node=Node keep=Keep"))
-	add("file_materialize", "Fetch an on-demand file and wait for current content availability.", "item:integer", false, false, true, none, route("mcp.files.wait", "item=Item"))
+	add("file_pin", "Set or release persistent offline pinning for an on-demand file or folder.", "item:integer node:integer? keep:boolean", false, false, true, none, route("mcp.files.keep", "item=Item node=Node keep=Keep"))
+	add("file_materialize", "Request current content for an on-demand file. macOS acknowledges scheduling. Linux and Windows wait for availability.", "item:integer", false, false, true, none, route("mcp.files.wait", "item=Item"))
 	add("pending_changes_list", "Inspect queued local edits and transfer completion or conflict state.", "", true, false, false, none, route("mcp.files.pending.list", ""))
 	add("pending_change_export", "Export an unsent edit to a safe absolute destination.", "id destination", false, false, true, none, route("mcp.files.pending.export", "id=ID destination=Dest"))
 	add("pending_change_discard", "Discard a queued local edit. This gives up that local change.", "id", false, true, false, none, route("mcp.files.pending.discard", "id=ID"))

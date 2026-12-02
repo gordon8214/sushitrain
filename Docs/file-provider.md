@@ -28,14 +28,17 @@ Everything goes through the gateway over HTTPS, whether or not Synctrain is runn
   phone downloaded them (an app saving a file it only opened) sends nothing, so the file and its history on the
   gateway stay as they are. An edit based on a version that changed meanwhile is kept as a conflict copy. Edits that
   could not be sent are listed on the gateways page in Settings with **Export…** (a copy of the edit) and **Discard**.
-- **Opening**: files are downloaded from the gateway in verified parts and kept as long as the system keeps them.
-  **Keep on This Device** downloads an item, **Stop Keeping on This Device** removes the downloaded copy (never one
-  with an edit that wasn't sent). Thumbnails come from the gateway.
+- **Opening**: files are downloaded from the gateway in verified parts. In Files on iPhone and iPad, touch and hold
+  a file or folder and choose **Keep Downloaded** to make it available offline. A folder includes its subfolders
+  and new files as the gateway is refreshed. Wait for downloads to finish before going offline. **Stop Keeping
+  Downloaded** makes the copies eligible for eviction again. A separately pinned item stays pinned when its parent
+  is released. Thumbnails come from the gateway.
 - **Moving** a file to a folder on another gateway copies it there and then deletes the original; directories can't
   be moved between gateways (copy them, then delete them).
 - **Packages** (directories a Mac shows as one document, like an Xcode project or an Icon Composer icon) show as one
   document in Files too, with the total size of their files, as in iCloud Drive; the app still opens them as folders.
   Opening a package downloads its directory tree, verifying each file, and hands the complete directory to Files.
+  A pinned package refreshes when the gateway reports changes to files or folders inside it.
   If the tree changes during the download, Files retries rather than receiving a mixture of versions.
   The phone's own types and those of
   Apple's and open formats always count, except a few Mac formats named with ordinary words (such as `.help` and
@@ -76,9 +79,9 @@ or more that aren't on the phone yet play from the gateway while they stay there
 from the gateway, and stay available offline once shown. Viewing is read-only: edits go through Files, and **Show in
 Files** (in a file's menu) takes you there.
 
-Files opened in the app go into the same cache the extension uses. Settings sets how much space it may take (5 GB by
-default), and removes what was used longest ago beyond that. Files you chose to keep in Files are the system's copies, and
-aren't affected.
+Files opened in the app go into the same cache the extension uses. The cache budget is 5 GB by default. Synctrain
+removes the least recently used copies first and retains cached copies covered by **Keep Downloaded**, even if they
+exceed the budget.
 
 ## Limitations
 
@@ -96,9 +99,10 @@ macOS then asks you to allow Synctrain, in System Settings under General › Log
 a gateway in Synctrain's window, by pasting its link or choosing an image of its code. Open the gateway and **Add** a folder,
 which appears in Finder under Locations.
 
-Everything that works in Files works in Finder: opening files, editing, adding, renaming, moving and deleting them, **Keep on
-This Device** and **Stop Keeping on This Device**, thumbnails, conflict copies and **Previous Versions…**. Browsing happens in
-Finder: Synctrain's window is for gateways and folders.
+In Finder, Control-click a file or folder and choose **Keep Downloaded**. A folder pin downloads its entire tree, and
+macOS keeps new and updated files available offline after the gateway refreshes. **Stop Keeping Downloaded** releases
+the pin. Finder also provides **Download Now** and **Remove Download** for ordinary downloads. Synctrain's window is
+for gateways and folders.
 
 - **While Synctrain is not running**, browsing and files on this Mac work. Long edits that the extension could not finish
   wait for it, so it stays in the Dock or the menu bar when its window closes. Turn on **Launch at login** in its window.

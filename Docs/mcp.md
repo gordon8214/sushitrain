@@ -121,7 +121,7 @@ or settings. To administer that host, connect its own MCP helper over SSH.
 | File creation, replacement, rename/move, deletion | Yes | With write grants | Regular-file moves; directory moves require the native file manager | With write grants | Yes | With write grants |
 | Native local version listing/restoration | When versioning is enabled | Through gateway | When versioning is enabled | Through gateway | When versioning is enabled | Through gateway |
 | Platform snapshot metadata inspection/export | Complete macOS archives | Through gateway capabilities | Archive metadata may be unavailable | Through gateway capabilities | Complete archives when the source supports them | Through gateway capabilities |
-| On-demand pinning/materialization and queued edits | Not an on-demand mode | Materialization only; Finder owns retention and completion | Not an on-demand mode | Cloud Files | Not an on-demand mode | Files service/FUSE |
+| On-demand pinning/materialization and queued edits | Not an on-demand mode | File Provider | Not an on-demand mode | Cloud Files | Not an on-demand mode | Files service/FUSE |
 | Host gateway exports, clients, grants, pairing approvals | Yes | No local gateway | Yes | No local gateway | Yes | No local gateway |
 | Gateway listener settings | Native supported settings | No local gateway | Enable/disable, public host and port; the host fixes the listener at :20920 | No local gateway | Supported settings; explicit deployment flags remain fixed | No local gateway |
 
@@ -147,9 +147,12 @@ and workflows requiring a native review remain native interactions. Mode changes
 remain native because they can stop services, detach an OS provider, and require
 review of pending edits. Generate a new gateway pairing invitation in the native
 UI or gateway CLI; MCP accepts an invitation and approves/denies pending clients,
-but does not return invitation secrets. macOS supports materialization requests;
-persistent Finder pinning remains a Finder action because the app has no native
-API to set the user's retention policy. `file_pin` is unsupported there. Windows
+but does not return invitation secrets. On macOS, `file_pin` sets or releases the
+same persistent offline pin as Finder’s **Keep Downloaded** for files and folders.
+Folder pins apply to new and updated descendants. Releasing a pin makes copies
+eligible for eviction once no other pin covers them. `file_materialize` reports
+that macOS File Provider accepted the download request. Linux and Windows wait
+for the current content to be available. Windows
 synchronized directory moves remain a file-manager action because the core has no
 exclusive directory rename primitive on that platform. The helper
 does not replace configurations wholesale, edit arbitrary files outside explicit

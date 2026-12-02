@@ -143,7 +143,7 @@
 			"mcp.files.folders", "mcp.files.gateways", "mcp.files.add", "mcp.files.remove", "mcp.files.pair", "mcp.files.forget",
 			"mcp.files.available", "mcp.files.children", "mcp.files.search", "mcp.files.inspect", "mcp.files.read",
 			"mcp.files.replace", "mcp.files.mkdir", "mcp.files.import", "mcp.files.rename", "mcp.files.move", "mcp.files.delete",
-			"mcp.files.download",
+			"mcp.files.download", "mcp.files.keep",
 			"mcp.files.wait", "mcp.files.versions", "mcp.files.versionRestore", "mcp.files.versionExport",
 			"mcp.files.versionCopy", "mcp.files.pending.list", "mcp.files.pending.export", "mcp.files.pending.discard",
 			"mcp.files.transfers", "mcp.files.storage", "mcp.files.storage.budget", "mcp.preferences.get",

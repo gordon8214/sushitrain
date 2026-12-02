@@ -145,7 +145,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
 		}
 		switch containerItemIdentifier {
 		case .workingSet:
-			return WorkingSetEnumerator(context: context)
+			return WorkingSetEnumerator(context: context) { [weak remote] anchor in
+				remote?.scheduleOfflineDownloads(through: anchor)
+			}
 		case .rootContainer:
 			remote?.refreshSoon()
 			return ContainerEnumerator(context: context, parentID: nil)
@@ -311,65 +313,5 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
 		}
 		return NSError(
 			domain: NSCocoaErrorDomain, code: NSXPCConnectionReplyInvalid, userInfo: [NSUnderlyingErrorKey: nsError])
-	}
-}
-
-// MARK: - Actions
-
-/// "Keep on This Device" and "Stop Keeping on This Device": what this device keeps of a gateway's files is up to this
-/// device alone
-extension FileProviderExtension: NSFileProviderCustomAction {
-	private static let actionPrefix = (Bundle.main.bundleIdentifier ?? "") + "."
-
-	func performAction(
-		identifier actionIdentifier: NSFileProviderExtensionActionIdentifier,
-		onItemsWithIdentifiers itemIdentifiers: [NSFileProviderItemIdentifier],
-		completionHandler: @escaping ((any Error)?) -> Void
-	) -> Progress {
-		guard let context, let remote else {
-			completionHandler(unavailableError)
-			return Progress()
-		}
-		let keep: Bool
-		switch actionIdentifier.rawValue {
-		case Self.actionPrefix + "keep":
-			keep = true
-		case Self.actionPrefix + "stopKeeping":
-			keep = false
-		default:
-			completionHandler(CocoaError(.featureUnsupported))
-			return Progress()
-		}
-
-		let items: [IndexItem]
-		do {
-			var found: [IndexItem] = []
-			for identifier in itemIdentifiers {
-				if let id = try identifier.itemID(in: context.store), let item = try context.store.item(id: id),
-					try context.remoteBinding(folderID: item.folderID) != nil
-				{
-					found.append(item)
-				}
-			}
-			items = found
-		}
-		catch {
-			completionHandler(Self.reportable(error))
-			return Progress()
-		}
-		trace("action \(actionIdentifier.rawValue) on \(items.map(\.id))")
-		let completion = Completion(call: completionHandler)
-		let task = Task {
-			do {
-				try await remote.perform(keep: keep, on: items)
-				completion.call(nil)
-			}
-			catch {
-				completion.call(Self.reportable(error))
-			}
-		}
-		let progress = Progress(totalUnitCount: Int64(items.count))
-		progress.cancellationHandler = { task.cancel() }
-		return progress
 	}
 }

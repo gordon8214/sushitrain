@@ -11,7 +11,7 @@ public struct IndexStore: Sendable {
 	public let url: URL
 	private let container: SharedContainer?
 
-	static let schemaVersion = 4
+	static let schemaVersion = 5
 
 	static let itemColumns = """
 		id, folder_id, path, parent_id, name, kind, size, mod_ns, blocks_hash, content_rev, meta_rev, changed_seq, \
@@ -81,6 +81,7 @@ public struct IndexStore: Sendable {
 			// gateway lists them again, which a rebuild of the Files location has it do (`RemoteWork`).
 			try addColumnIfMissing(
 				connection, table: "remote_items", column: "package", definition: "INTEGER NOT NULL DEFAULT 0")
+			try createOfflineSchema(connection)
 			try connection.setUserVersion(schemaVersion)
 		}
 	}
@@ -377,6 +378,7 @@ public struct IndexStore: Sendable {
 			}
 			try Self.setMeta(connection, "generation", UUID().uuidString)
 			try Self.setMeta(connection, "pruned_below", "0")
+			try connection.run("DELETE FROM offline_downloads")
 		}
 	}
 

@@ -17,13 +17,16 @@ import Testing
 			remoteFile("itm_json", "AppIcon.icon/icon.json", parent: "itm_icon"),
 		])
 		let original = try #require(try store.item(folderID: "docs", path: "AppIcon.icon"))
+		try store.withConnection { connection throws(IndexError) in
+			try IndexStore.setMeta(connection, "package_contents_metadata_v1", "1")
+		}
 		let anchor = try store.currentAnchor()
 		#expect(try store.refreshPackageMetadata() == 1)
 		let changes = try store.changes(since: anchor, limit: 10)
 		#expect(changes.updated.map(\.id) == [original.id])
 		let refreshed = try #require(changes.updated.first)
 		#expect(refreshed.metadataRevision == original.metadataRevision + 1)
-		#expect(refreshed.contentRevision == original.contentRevision)
+		#expect(refreshed.contentRevision == original.contentRevision + 1)
 		#expect(refreshed.fileProviderIdentifier == original.fileProviderIdentifier)
 		#expect(try store.refreshPackageMetadata() == 0)
 		#expect(try store.currentAnchor() == changes.anchor)
@@ -77,6 +80,72 @@ import Testing
 		#expect(second != first)
 		try store.changes([remoteFile("itm_json", "AppIcon.icon/icon.json", parent: "itm_icon", deleted: true)])
 		#expect(try store.directoryContentStamp(of: icon) != second)
+	}
+
+	@Test func descendantOnlyChangesRepublishPinnedPackages() throws {
+		let store = try makeRemoteStore()
+		try store.snapshot([
+			remoteRoot, remoteDirectory("itm_outer", "Outer.icon"),
+			remoteDirectory("itm_nested", "Outer.icon/Nested.rtfd", parent: "itm_outer"),
+			remoteFile("itm_member", "Outer.icon/Nested.rtfd/Member.txt", parent: "itm_nested"),
+			remoteFile("itm_outside", "Unrelated.txt"),
+		])
+		let outer = try #require(try store.item(folderID: "docs", path: "Outer.icon"))
+		let nested = try #require(try store.item(folderID: "docs", path: "Outer.icon/Nested.rtfd"))
+		try store.setOfflinePins(true, itemIDs: [outer.id])
+		let start = try store.currentAnchor()
+		for item in try store.offlineDownloads(rootID: outer.id, after: nil, through: start, limit: 10) {
+			try store.recordOfflineDownloadRequest(item, through: start)
+		}
+
+		try store.changes([remoteFile("itm_outside", "Unrelated.txt", content: "xyz")])
+		#expect(try store.item(id: outer.id)?.contentRevision == outer.contentRevision)
+		#expect(try store.item(id: nested.id)?.contentRevision == nested.contentRevision)
+
+		// The replacement preserves the member's size and modification time. Neither directory is in the feed.
+		try store.changes([
+			remoteFile("itm_member", "Outer.icon/Nested.rtfd/Member.txt", parent: "itm_nested", rev: "new", content: "xyz"),
+			remoteFile("itm_added", "Outer.icon/Nested.rtfd/Added.txt", parent: "itm_nested"),
+		])
+		let changes = try store.changes(since: start, limit: 10)
+		let newOuter = try #require(changes.updated.first { $0.id == outer.id })
+		let newNested = try #require(changes.updated.first { $0.id == nested.id })
+		#expect(newOuter.contentRevision == outer.contentRevision + 1)
+		#expect(newNested.contentRevision == nested.contentRevision + 1)
+		#expect(try store.directoryContentSize(of: newOuter) == 6)
+		let queued = try store.offlineDownloads(rootID: outer.id, after: nil, through: changes.anchor, limit: 10)
+		#expect(queued.first == newOuter)
+
+		try store.changes([
+			remoteFile("itm_member", "Outer.icon/Nested.rtfd/Member.txt", parent: "itm_nested", deleted: true)
+		])
+		#expect(try store.item(id: outer.id)?.contentRevision == newOuter.contentRevision + 1)
+		#expect(try store.item(id: nested.id)?.contentRevision == newNested.contentRevision + 1)
+		#expect(try store.directoryContentSize(of: newOuter) == 3)
+	}
+
+	@Test(arguments: [false, true]) func movingMemberRepublishesBothPackages(local: Bool) throws {
+		let store = try makeRemoteStore()
+		try store.snapshot([
+			remoteRoot, remoteDirectory("itm_old", "Source.icon"), remoteDirectory("itm_new", "Target.rtfd"),
+			remoteDirectory("itm_directory", "Source.icon/Assets", parent: "itm_old"),
+			remoteFile("itm_child", "Source.icon/Assets/Child.txt", parent: "itm_directory"),
+		])
+		let source = try #require(try store.item(folderID: "docs", path: "Source.icon"))
+		let target = try #require(try store.item(folderID: "docs", path: "Target.rtfd"))
+		let anchor = try store.currentAnchor()
+		if local {
+			let directory = try #require(try store.item(folderID: "docs", path: "Source.icon/Assets"))
+			_ = try store.recordRemoteMove(itemID: directory.id, toParentItemID: target.id, name: directory.name)
+		}
+		else {
+			try store.changes([remoteDirectory("itm_directory", "Target.rtfd/Assets", parent: "itm_new")])
+		}
+		let updated = try store.changes(since: anchor, limit: 10).updated
+		#expect(updated.first { $0.id == source.id }?.contentRevision == source.contentRevision + 1)
+		#expect(updated.first { $0.id == target.id }?.contentRevision == target.contentRevision + 1)
+		#expect(try store.directoryContentSize(of: source) == 0)
+		#expect(try store.directoryContentSize(of: target) == 3)
 	}
 
 	@Test func decodesTheMark() throws {

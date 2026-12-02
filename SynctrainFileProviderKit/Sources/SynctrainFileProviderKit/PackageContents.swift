@@ -5,12 +5,11 @@
 // You can obtain one at https://mozilla.org/MPL/2.0/.
 
 extension IndexStore {
-	/// Makes existing packages report their corrected size after an upgrade, without changing identifiers or
-	/// rebuilding the location. The marker and sequences are committed together, once per index.
+	/// Refreshes packages materialized before their revisions tracked contents. Keep their identifiers and the location.
 	@discardableResult
 	public func refreshPackageMetadata() throws(IndexError) -> Int {
 		try transaction { connection throws(IndexError) in
-			let key = "package_contents_metadata_v1"
+			let key = "package_contents_metadata_v2"
 			guard try Self.meta(connection, key) == nil else { return 0 }
 			var sequence = Int64(try Self.meta(connection, "next_seq") ?? "1") ?? 1
 			var after: Int64 = 0
@@ -22,8 +21,7 @@ extension IndexStore {
 					WHERE kind = ? AND deleted = 0 AND id > ? AND instr(name, '.') > 0 ORDER BY id LIMIT 200
 					""", [ItemKind.directory.rawValue, after], Self.item)
 				for item in items where PackageTypes.type(ofDirectoryNamed: item.name, markedByGateway: item.isPackage) != nil {
-					try connection.run(
-						"UPDATE items SET meta_rev = meta_rev + 1, changed_seq = ? WHERE id = ?", [sequence, item.id])
+					try Self.advancePackageRevision(connection, itemID: item.id, sequence: sequence)
 					sequence += 1
 					changed += 1
 				}
@@ -34,6 +32,34 @@ extension IndexStore {
 			try Self.setMeta(connection, key, "1")
 			return changed
 		}
+	}
+
+	/// Only ancestors can be affected by an item's contents or its entry in the directory.
+	static func enclosingPackages(_ connection: SQLiteConnection, parents: [Int64]) throws(IndexError) -> [Int64] {
+		guard !parents.isEmpty else { return [] }
+		let placeholders = Array(repeating: "?", count: parents.count).joined(separator: ", ")
+		let directories = try connection.query(
+			"""
+			WITH RECURSIVE ancestors(id, parent_id) AS (
+				SELECT id, parent_id FROM items WHERE id IN (\(placeholders))
+				UNION
+				SELECT i.id, i.parent_id FROM items i JOIN ancestors a ON i.id = a.parent_id
+			)
+			SELECT i.id, i.name, COALESCE((SELECT package FROM remote_items WHERE item_id = i.id), 0)
+			FROM ancestors a JOIN items i ON i.id = a.id
+			WHERE i.deleted = 0 AND i.kind = ? AND instr(i.name, '.') > 0
+			""", parents + [Int64(ItemKind.directory.rawValue)]
+		) { (id: $0.int64(0), name: $0.text(1), markedByGateway: $0.bool(2)) }
+		return directories.compactMap { directory in
+			PackageTypes.type(ofDirectoryNamed: directory.name, markedByGateway: directory.markedByGateway) != nil
+				? directory.id : nil
+		}
+	}
+
+	static func advancePackageRevision(_ connection: SQLiteConnection, itemID: Int64, sequence: Int64) throws(IndexError) {
+		try connection.run(
+			"UPDATE items SET content_rev = content_rev + 1, meta_rev = meta_rev + 1, changed_seq = ? WHERE id = ?",
+			[sequence, itemID])
 	}
 
 	/// Detects an edit, addition, removal, or move while a package is being assembled, without loading its tree.

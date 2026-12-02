@@ -32,11 +32,10 @@ final class RootItem: NSObject, NSFileProviderItem {
 /// An item from the shared index
 final class FileProviderItem: NSObject, NSFileProviderItem, NSFileProviderItemDecorating {
 	let item: IndexItem
-	/// Whether the contents the item shows are on this device
-	let isOnDevice: Bool
 
 	/// What only the system keeps about the item (the gateway does not know it), stored for it in the index
 	let attributes: ItemAttributes
+	let offlinePin: OfflinePin
 	/// The binding of the item's folder
 	let remote: RemoteFolderBinding
 	/// The type of a directory in the reply to a change the system made, which keeps the system's type
@@ -55,21 +54,21 @@ final class FileProviderItem: NSObject, NSFileProviderItem, NSFileProviderItemDe
 	static let referenceDate = Date(timeIntervalSince1970: 946_684_800)  // 2000-01-01
 
 	convenience init(
-		item: IndexItem, isOnDevice: Bool, attributes: ItemAttributes = ItemAttributes(), remote: RemoteFolderBinding,
-		packageSize: Int64? = nil
+		item: IndexItem, attributes: ItemAttributes = ItemAttributes(), remote: RemoteFolderBinding,
+		packageSize: Int64? = nil, offlinePin: OfflinePin = .none
 	) {
 		self.init(
-			item: item, isOnDevice: isOnDevice, attributes: attributes, remote: remote, directoryReplyType: nil,
-			packageSize: packageSize)
+			item: item, attributes: attributes, remote: remote, directoryReplyType: nil,
+			packageSize: packageSize, offlinePin: offlinePin)
 	}
 
 	private init(
-		item: IndexItem, isOnDevice: Bool, attributes: ItemAttributes, remote: RemoteFolderBinding,
-		directoryReplyType: UTType?, packageSize: Int64?
+		item: IndexItem, attributes: ItemAttributes, remote: RemoteFolderBinding,
+		directoryReplyType: UTType?, packageSize: Int64?, offlinePin: OfflinePin
 	) {
 		self.item = item
-		self.isOnDevice = isOnDevice
 		self.attributes = attributes
+		self.offlinePin = offlinePin
 		self.remote = remote
 		self.directoryReplyType = directoryReplyType
 		self.packageSize = packageSize
@@ -78,8 +77,8 @@ final class FileProviderItem: NSObject, NSFileProviderItem, NSFileProviderItemDe
 	/// The same item, with the type a directory has in a reply
 	func replying(withDirectoryType type: UTType) -> FileProviderItem {
 		FileProviderItem(
-			item: item, isOnDevice: isOnDevice, attributes: attributes, remote: remote, directoryReplyType: type,
-			packageSize: packageSize)
+			item: item, attributes: attributes, remote: remote, directoryReplyType: type,
+			packageSize: packageSize, offlinePin: offlinePin)
 	}
 
 	var itemIdentifier: NSFileProviderItemIdentifier {
@@ -123,11 +122,17 @@ final class FileProviderItem: NSObject, NSFileProviderItem, NSFileProviderItemDe
 	}
 
 	#if os(macOS)
-		/// Implementing this at all is what makes items evictable on a Mac: without it, the system refuses to evict any item
-		/// that lacks the deprecated `.allowsEvicting` (macOS 27.2). A local change the gateway has not confirmed stays,
-		/// as `modifyItem` has not succeeded yet and the system won't evict what it counts as not uploaded.
-		var contentPolicy: NSFileProviderContentPolicy { .inherited }
+		/// The system fetches and retains pinned files and their updates. Unconfirmed edits are also protected by
+		/// File Provider until the gateway accepts them.
+		var contentPolicy: NSFileProviderContentPolicy {
+			offlinePin != .none ? .downloadEagerlyAndKeepDownloaded : .inherited
+		}
 	#endif
+
+	var namespacePolicy: NSFileProviderNamespacePolicy {
+		item.kind.isContainer && !contentType.conforms(to: .package) && offlinePin != .none
+			? .materializeEagerly : .inherited
+	}
 
 	/// Items with a local change the gateway has not confirmed are not evicted (their contents are staged, but the system
 	/// keeps its copy until the change is synchronized anyway). A Mac has `contentPolicy` instead.
@@ -135,7 +140,7 @@ final class FileProviderItem: NSObject, NSFileProviderItem, NSFileProviderItemDe
 		#if os(macOS)
 			[]
 		#else
-			item.pending == .none ? .allowsEvicting : []
+			item.pending == .none && offlinePin == .none ? .allowsEvicting : []
 		#endif
 	}
 
@@ -180,8 +185,14 @@ final class FileProviderItem: NSObject, NSFileProviderItem, NSFileProviderItemDe
 	}
 
 	var itemVersion: NSFileProviderItemVersion {
-		NSFileProviderItemVersion(
-			contentVersion: Self.versionData(item.contentRevision),
+		#if os(macOS)
+			// Finder enumerates package directories, so only their members have File Provider content versions.
+			let revision = item.kind.isContainer ? 1 : item.contentRevision
+		#else
+			let revision = item.contentRevision
+		#endif
+		return NSFileProviderItemVersion(
+			contentVersion: Self.versionData(revision),
 			metadataVersion: Self.versionData(item.metadataRevision))
 	}
 
@@ -193,12 +204,21 @@ final class FileProviderItem: NSObject, NSFileProviderItem, NSFileProviderItemDe
 
 	/// Read by the activation rules of custom actions. Keeping files on this device is up to this device alone.
 	var userInfo: [AnyHashable: Any]? {
-		[
-			"onDevice": isOnDevice,
-			"folderRoot": item.kind == .folderRoot,
-			"remoteFile": item.kind == .file,
-			"localChange": item.pending != .none,
-		]
+		let canKeep = remote.permissions.read && item.kind != .symlink && offlinePin == .none
+		let canStopKeeping = offlinePin == .explicit
+		#if os(macOS)
+			return [
+				"remoteFile": item.kind == .file,
+				"canKeepDownloadedInFinder": canKeep,
+				"canStopKeepingDownloadedInFinder": canStopKeeping,
+			]
+		#else
+			return [
+				"remoteFile": item.kind == .file,
+				"canKeepDownloaded": canKeep,
+				"canStopKeepingDownloaded": canStopKeeping,
+			]
+		#endif
 	}
 
 	/// Badges declared in the extension's Info.plist (NSFileProviderDecorations)

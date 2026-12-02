@@ -27,6 +27,7 @@ final class RemoteProjector {
 	private var touchedFolders: Set<String> = []
 	private var rootIDs: [String: Int64] = [:]
 	private var sessionMarks: [String: Int64?] = [:]
+	private var changedPackageParents: Set<Int64> = []
 	/// Whether this client reads a folder of the gateway, by local folder and the gateway's folder ID
 	private var readableFolders: [String: Bool] = [:]
 
@@ -44,6 +45,7 @@ final class RemoteProjector {
 		for folderID in touchedFolders.sorted() {
 			try placeWaiting(folderID: folderID)
 		}
+		try publishPackageChanges()
 		if nextSequence != startSequence {
 			try IndexStore.setMeta(connection, "next_seq", String(nextSequence))
 		}
@@ -321,6 +323,45 @@ final class RemoteProjector {
 		visibleChanges += 1
 	}
 
+	/// Records the directory containing an edited, moved, added, or removed member. Moves mark both parents.
+	func notePackageChange(in parentID: Int64?) {
+		if let parentID { changedPackageParents.insert(parentID) }
+	}
+
+	private func publishPackageChanges() throws(IndexError) {
+		var packages: Set<Int64> = []
+		let parents = Array(changedPackageParents)
+		for start in stride(from: 0, to: parents.count, by: IndexStore.maximumPathsPerQuery) {
+			let end = min(start + IndexStore.maximumPathsPerQuery, parents.count)
+			packages.formUnion(try IndexStore.enclosingPackages(connection, parents: Array(parents[start..<end])))
+		}
+		for package in packages.sorted() {
+			try IndexStore.advancePackageRevision(connection, itemID: package, sequence: allocateSequence())
+		}
+		visibleChanges += packages.count
+		changedPackageParents.removeAll(keepingCapacity: true)
+	}
+
+	/// Descendants keep their parent IDs. Publish their metadata again only when the move changes pin inheritance.
+	func moveDescendants(
+		from source: (folderID: String, path: String, parentID: Int64?),
+		to destination: (folderID: String, path: String, parentID: Int64)
+	) throws(IndexError) {
+		let (lower, upper) = IndexPaths.descendantRange(of: source.path)
+		var update = "folder_id = ?, path = ? || substr(path, ?)"
+		var values: [any SQLBindable] = [destination.folderID, destination.path, source.path.unicodeScalars.count + 1]
+		if source.parentID != destination.parentID,
+			try IndexStore.hasPinnedAncestor(connection, of: source.parentID)
+				!= IndexStore.hasPinnedAncestor(connection, of: destination.parentID)
+		{
+			update += ", meta_rev = meta_rev + 1, changed_seq = ? + id"
+			values.append(try allocateSequencesByID())
+		}
+		try connection.run(
+			"UPDATE items SET \(update) WHERE folder_id = ? AND deleted = 0 AND path >= ? AND path < ?",
+			values + [source.folderID, lower, upper])
+	}
+
 	// MARK: - Placing
 
 	/// Projects a gateway item's stored metadata into its row. Returns false when it has to wait.
@@ -420,11 +461,10 @@ final class RemoteProjector {
 		if let row = current {
 			let moved = row.folderID != parent.folderID || !row.path.utf8.elementsEqual(path.utf8)
 			let contentChanged = kind == .file && row.blocksHash != contentID
-			let changed =
+			let entryChanged =
 				row.deleted || moved || row.parentID != parent.id || !row.name.utf8.elementsEqual(name.utf8)
 				|| row.size != size || row.modNs != remote.modifiedNs || contentChanged || row.pending != 0
-				|| forceChange
-			if changed {
+			if entryChanged || forceChange {
 				try connection.run(
 					"""
 					UPDATE items SET folder_id = ?, path = ?, parent_id = ?, name = ?, name_key = ?, size = ?, mod_ns = ?,
@@ -437,13 +477,11 @@ final class RemoteProjector {
 						contentID, contentChanged ? 1 : 0, allocateSequence(), row.id,
 					])
 				if moved, kind == .directory, !row.deleted {
-					// Everything below moves along; the rows keep their parents, so the system needs no change
-					let (lower, upper) = IndexPaths.descendantRange(of: row.path)
-					try connection.run(
-						"""
-						UPDATE items SET folder_id = ?, path = ? || substr(path, ?)
-						WHERE folder_id = ? AND deleted = 0 AND path >= ? AND path < ?
-						""", [parent.folderID, path, row.path.unicodeScalars.count + 1, row.folderID, lower, upper])
+					try moveDescendants(from: (row.folderID, row.path, row.parentID), to: (parent.folderID, path, parent.id))
+				}
+				if entryChanged {
+					notePackageChange(in: parent.id)
+					if !row.deleted, row.parentID != parent.id { notePackageChange(in: row.parentID) }
 				}
 				visibleChanges += 1
 			}
@@ -461,6 +499,7 @@ final class RemoteProjector {
 				remote.modifiedNs, contentID, allocateSequence(),
 			])
 		try setPlaced(gatewayID, itemID: connection.lastInsertRowID)
+		notePackageChange(in: parent.id)
 		visibleChanges += 1
 		return true
 	}
@@ -511,6 +550,7 @@ final class RemoteProjector {
 	/// Removes a row and the rows below it, except those with local changes (which keep a directory above them). With
 	/// `unplace`, the gateway items of the removed rows wait to be placed again (they were displaced, not deleted).
 	private func removeRow(_ row: LocalRow, unplace: Bool) throws(IndexError) {
+		notePackageChange(in: row.parentID)
 		if row.kind.isContainer {
 			let (condition, values) = IndexPaths.subtree(below: row.path)
 			let start = try allocateSequencesByID()

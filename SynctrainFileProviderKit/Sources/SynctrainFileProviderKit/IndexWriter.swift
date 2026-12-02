@@ -124,6 +124,34 @@ final class IndexWriter {
 			[start, folderID])
 	}
 
+	/// Publish the policy and capability changes for a pin and its descendants in the same transaction as the pin.
+	func setOfflinePin(_ enabled: Bool, itemID: Int64) throws(IndexError) {
+		guard
+			let item = try connection.queryOne(
+				"SELECT \(IndexStore.itemColumns) FROM items WHERE id = ? AND deleted = 0", [itemID], IndexStore.item),
+			item.kind != .symlink
+		else {
+			throw .notFound
+		}
+		if enabled, try IndexStore.remoteBinding(connection, folderID: item.folderID)?.permissions.read != true {
+			throw .notAllowed("The gateway folder is unavailable.")
+		}
+		let exists = try connection.queryOne("SELECT 1 FROM offline_pins WHERE item_id = ?", [itemID]) { _ in true } == true
+		guard enabled != exists else { return }
+		let update = enabled ? "INSERT INTO offline_pins (item_id) VALUES (?)" : "DELETE FROM offline_pins WHERE item_id = ?"
+		try connection.run(update, [itemID])
+		try connection.run(
+			"UPDATE items SET meta_rev = meta_rev + 1, changed_seq = ? WHERE id = ?", [allocateSequence(), itemID])
+		guard item.kind.isContainer else { return }
+		let (subtree, values) = IndexPaths.subtree(below: item.path)
+		let start = try allocateSequencesByID()
+		try connection.run(
+			"""
+			UPDATE items SET meta_rev = meta_rev + 1, changed_seq = ? + id
+			WHERE folder_id = ? AND deleted = 0 AND \(subtree)
+			""", [start, item.folderID] + values)
+	}
+
 	// MARK: - Maintenance
 
 	/// Permanently removes tombstones older than the date. Anchors from before the removed tombstones expire. The rows of
@@ -143,6 +171,8 @@ final class IndexWriter {
 		}
 		try connection.run("DELETE FROM items WHERE \(prunable)", [cutoff])
 		try connection.run("DELETE FROM item_attributes WHERE item_id NOT IN (SELECT id FROM items)")
+		try connection.run("DELETE FROM offline_pins WHERE item_id NOT IN (SELECT id FROM items)")
+		try connection.run("DELETE FROM offline_downloads WHERE item_id NOT IN (SELECT id FROM items)")
 		try IndexStore.forgetPrunedRemoteRows(connection)
 		let prunedBelow = Int64(try IndexStore.meta(connection, "pruned_below") ?? "0") ?? 0
 		try IndexStore.setMeta(connection, "pruned_below", String(max(prunedBelow, highest)))

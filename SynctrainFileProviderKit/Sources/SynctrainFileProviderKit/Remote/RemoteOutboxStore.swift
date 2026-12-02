@@ -1066,6 +1066,7 @@ final class RemoteMutationRecorder {
 		try setOverlay(
 			itemID: itemID, folderID: folderID, pending: .create, operationID: operationID,
 			stagedPath: stagedFile?.relativePath, origin: origin)
+		projector.notePackageChange(in: parent.id)
 		projector.countVisibleChange()
 		return RemoteMutationResult(item: try item(itemID), mutation: try mutation(operationID))
 	}
@@ -1128,6 +1129,7 @@ final class RemoteMutationRecorder {
 			[
 				stagedFile.size, modifiedNanoseconds, pending.rawValue, projector.nextChangeSequence(), itemID,
 			])
+		projector.notePackageChange(in: current.parentID)
 		projector.countVisibleChange()
 		return RemoteMutationResult(
 			item: try item(itemID), mutation: try mutation(operationID), releasedStagedFiles: released)
@@ -1219,16 +1221,14 @@ final class RemoteMutationRecorder {
 				projector.nextChangeSequence(), itemID,
 			])
 		if moving.kind.isContainer {
-			let (lower, upper) = IndexPaths.descendantRange(of: moving.path)
-			try connection.run(
-				"""
-				UPDATE items SET folder_id = ?, path = ? || substr(path, ?)
-				WHERE folder_id = ? AND deleted = 0 AND path >= ? AND path < ?
-				""", [parent.folderID, path, moving.path.unicodeScalars.count + 1, moving.folderID, lower, upper])
+			try projector.moveDescendants(
+				from: (moving.folderID, moving.path, moving.parentID), to: (parent.folderID, path, parent.id))
 			try connection.run(
 				"UPDATE remote_overlays SET folder_id = ? WHERE item_id IN (SELECT id FROM items WHERE folder_id = ?)",
 				[parent.folderID, parent.folderID])
 		}
+		projector.notePackageChange(in: moving.parentID)
+		projector.notePackageChange(in: parent.id)
 		projector.countVisibleChange()
 		return RemoteMutationResult(item: try item(itemID), mutation: try mutation(operationID))
 	}
@@ -1241,6 +1241,7 @@ final class RemoteMutationRecorder {
 			throw .notAllowed("folder roots cannot be deleted")
 		}
 		let binding = try writableBinding(current.folderID)
+		projector.notePackageChange(in: current.parentID)
 		let (subtree, subtreeValues) = IndexPaths.subtree(below: current.path)
 		let scope = current.kind.isContainer ? "(id = ? OR (folder_id = ? AND deleted = 0 AND \(subtree)))" : "id = ?"
 		let scopeValues: [any SQLBindable] =
@@ -1372,6 +1373,8 @@ final class RemoteMutationRecorder {
 				parent.folderID, path, parent.id, name, FileNames.collisionKey(name), PendingChange.create.rawValue,
 				projector.nextChangeSequence(), itemID,
 			])
+		projector.notePackageChange(in: moving.parentID)
+		projector.notePackageChange(in: parent.id)
 		projector.countVisibleChange()
 		return RemoteMutationResult(item: try item(itemID), mutation: try mutation(compound))
 	}
@@ -1700,7 +1703,7 @@ final class RemoteMutationRecorder {
 		if let itemID = record.itemID, record.parentOperationID == nil, !itemIDs.contains(itemID) {
 			itemIDs.append(itemID)
 		}
-		var cleared: [(itemID: Int64, path: String)] = []
+		var cleared: [(itemID: Int64, path: String, parentID: Int64?)] = []
 		for itemID in itemIDs {
 			guard let overlay = try IndexStore.overlay(connection, itemID: itemID) else {
 				continue
@@ -1717,9 +1720,10 @@ final class RemoteMutationRecorder {
 				// Held by an operation of a directory above it
 				continue
 			}
-			let path = try connection.queryOne("SELECT path FROM items WHERE id = ?", [itemID], { $0.text(0) }) ?? ""
+			let location = try connection.queryOne(
+				"SELECT path, parent_id FROM items WHERE id = ?", [itemID], { ($0.text(0), $0.optionalInt64(1)) })
 			try connection.run("DELETE FROM remote_overlays WHERE item_id = ?", [itemID])
-			cleared.append((itemID, path))
+			cleared.append((itemID, location?.0 ?? "", location?.1))
 		}
 		// Parents before children, so that every item finds its parent's row
 		for entry in cleared.sorted(by: { $0.path.utf8.count < $1.path.utf8.count }) {
@@ -1739,6 +1743,7 @@ final class RemoteMutationRecorder {
 						changed_seq = CASE WHEN deleted = 0 THEN ? ELSE changed_seq END
 					WHERE id = ?
 					""", [now, projector.nextChangeSequence(), entry.itemID])
+				projector.notePackageChange(in: entry.parentID)
 				projector.countVisibleChange()
 			}
 		}

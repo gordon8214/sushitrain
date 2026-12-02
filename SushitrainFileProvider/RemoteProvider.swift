@@ -86,6 +86,9 @@ final class RemoteProvider: Sendable {
 		var reportedErrors: [String: Set<Int>] = [:]
 		/// Background work and the system's calls in progress
 		var tasks: [UUID: Task<Void, Never>] = [:]
+		var offlineDownloadAnchor: SyncAnchor?
+		var isSchedulingOfflineDownloads = false
+		var needsOfflineDownloadPass = false
 		var isInvalidated = false
 	}
 
@@ -181,6 +184,10 @@ final class RemoteProvider: Sendable {
 			return state.reportedErrors
 		}
 		Self.storeReportedErrors(snapshot)
+		if let roots = try? context.store.offlinePinRoots(after: 0, limit: 1), !roots.isEmpty {
+			// A previous extension instance may have ended with download requests still pending.
+			signalWorkingSet()
+		}
 		refreshSoon()
 	}
 
@@ -548,8 +555,11 @@ final class RemoteProvider: Sendable {
 			trace("remote: refresh of \(folderIDs) failed: \(error.summary)")
 		}
 		if changed {
+			// The working set enumerator schedules downloads after handing the new versions to the system.
 			signalWorkingSet()
+			return
 		}
+		scheduleOfflineDownloads()
 	}
 
 	// MARK: - Local copies
@@ -788,7 +798,7 @@ final class RemoteProvider: Sendable {
 		else {
 			throw RemoteFailure.versionChanged
 		}
-		return context.makeItemForContents(current, remote: binding)
+		return try context.makeItemForDownload(current, remote: binding)
 	}
 
 	/// Downloads the gateway's version into the cache (verified block by block, resuming from what an earlier attempt
@@ -896,45 +906,41 @@ final class RemoteProvider: Sendable {
 		return try Data(contentsOf: destination)
 	}
 
-	// MARK: - Actions
+	// MARK: - Offline downloads
 
-	/// "Keep on This Device" asks the system to download the files; "Stop Keeping" removes the system's copy and the
-	/// cached one. Neither changes anything on the gateway, and an item with a local change the gateway has not
-	/// confirmed is never evicted.
-	func perform(keep: Bool, on items: [IndexItem]) async throws {
-		guard let manager else {
-			throw NSFileProviderError(.serverUnreachable)
+	/// Acknowledge each request only after File Provider accepts it. If the replica has not seen a new child yet,
+	/// the next working set enumeration or gateway refresh will try it again.
+	func scheduleOfflineDownloads(through anchor: SyncAnchor? = nil) {
+		guard let manager else { return }
+		let initialAnchor = state.withLock { state -> SyncAnchor? in
+			guard !state.isInvalidated else { return nil }
+			if let anchor,
+				state.offlineDownloadAnchor.map({
+					$0.generation != anchor.generation || $0.sequence < anchor.sequence
+				}) ?? true
+			{
+				state.offlineDownloadAnchor = anchor
+			}
+			guard let current = state.offlineDownloadAnchor else { return nil }
+			if state.isSchedulingOfflineDownloads {
+				state.needsOfflineDownloadPass = true
+				return nil
+			}
+			state.isSchedulingOfflineDownloads = true
+			return current
 		}
-		for item in items where item.kind == .file {
-			let identifier = NSFileProviderItemIdentifier(item: item)
-			if keep {
-				try await manager.requestDownloadForItem(withIdentifier: identifier)
-				continue
-			}
-			guard item.pending == .none, try context.store.remoteOverlay(itemID: item.id) == nil else {
-				throw NSFileProviderError(.unsyncedEdits)
-			}
-			try await manager.evictItem(identifier: identifier)
-			// The cached copies of the version go as well. That includes a staged edit the gateway committed as it (no
-			// unresolved change refers to it: the item has no overlay); the gateway has those bytes.
-			if let contentID = item.blocksHash.map({ ContentIdentity($0) }) {
-				if let url = storage.cachedContentURL(contentID) {
-					try? FileManager.default.removeItem(at: url)
+		guard let initialAnchor else { return }
+		background { [self] in
+			var next: SyncAnchor? = initialAnchor
+			while let anchor = next {
+				await requestOfflineDownloads(through: anchor, using: manager)
+				next = state.withLock { state in
+					let repeatPass = state.needsOfflineDownloadPass && !state.isInvalidated
+					state.needsOfflineDownloadPass = false
+					state.isSchedulingOfflineDownloads = repeatPass
+					return repeatPass ? state.offlineDownloadAnchor : nil
 				}
-				if let path = try context.store.stagedFile(contentID: contentID) {
-					removeStagedFiles([path])
-				}
-			}
-			// The system keeps the item as it was last returned, which says the file is on this device (and offers to
-			// stop keeping it rather than to keep it). Its row does not change, so the working set would not report it:
-			// asking the system to modify a field only it keeps makes it take the item again (`modifyItem` returns it).
-			do {
-				try await manager.requestModification(of: [.lastUsedDate], forItemWithIdentifier: identifier, options: [])
-			}
-			catch {
-				log.info("Could not have the system update \(item.id) after evicting it: \(error.localizedDescription)")
 			}
 		}
-		trace("remote: \(keep ? "keep" : "stop keeping") \(items.map(\.id))")
 	}
 }

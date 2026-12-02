@@ -17,6 +17,22 @@
 		<array>
 			<dict>
 				<key>NSExtensionFileProviderActionIdentifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).keepDownloaded</string>
+				<key>NSExtensionFileProviderActionName</key>
+				<string>Keep Downloaded</string>
+				<key>NSExtensionFileProviderActionActivationRule</key>
+				<string>fileproviderItems.@count &gt; 0 AND SUBQUERY(fileproviderItems, $item, $item.userInfo.canKeepDownloaded == YES).@count == fileproviderItems.@count</string>
+			</dict>
+			<dict>
+				<key>NSExtensionFileProviderActionIdentifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).stopKeepingDownloaded</string>
+				<key>NSExtensionFileProviderActionName</key>
+				<string>Stop Keeping Downloaded</string>
+				<key>NSExtensionFileProviderActionActivationRule</key>
+				<string>fileproviderItems.@count &gt; 0 AND SUBQUERY(fileproviderItems, $item, $item.userInfo.canStopKeepingDownloaded == YES).@count == fileproviderItems.@count</string>
+			</dict>
+			<dict>
+				<key>NSExtensionFileProviderActionIdentifier</key>
 				<string>$(PRODUCT_BUNDLE_IDENTIFIER).versions</string>
 				<key>NSExtensionFileProviderActionName</key>
 				<string>Previous Versions…</string>

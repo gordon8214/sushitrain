@@ -117,13 +117,17 @@ extension RemoteStorage {
 	/// Removes the cached files used longest ago, until they take at most the given space. Cached files are copies of
 	/// what gateways hold, so all this costs is downloading them again; a file being handed out elsewhere just misses
 	/// the cache there. Call this from the app only, so that the extension never spends its time on it.
-	public func trimContent(toBytes limit: Int64) {
-		var total = cachedFiles().reduce(0) { $0 + $1.size }
-		for file in cachedFiles().sorted(by: { $0.used < $1.used }) {
+	public func trimContent(toBytes limit: Int64, protectingPinsIn store: IndexStore? = nil) {
+		let files = cachedFiles()
+		var total = files.reduce(0) { $0 + $1.size }
+		for file in files.sorted(by: { $0.used < $1.used }) {
 			if total <= limit {
 				return
 			}
-			if (try? FileManager.default.removeItem(at: file.url)) != nil {
+			let removed =
+				store.map { (try? $0.removeUnpinnedContent(at: file.url)) == true }
+				?? ((try? FileManager.default.removeItem(at: file.url)) != nil)
+			if removed {
 				total -= file.size
 			}
 		}

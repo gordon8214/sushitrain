@@ -22,7 +22,7 @@ extension RemoteProvider {
 		else {
 			throw RemoteFailure.versionChanged
 		}
-		return context.makeItemForContents(current, remote: binding)
+		return try context.makeItemForDownload(current, remote: binding)
 	}
 
 	private func fetchPackageChildren(

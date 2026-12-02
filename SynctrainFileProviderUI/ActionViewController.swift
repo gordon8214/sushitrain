@@ -11,8 +11,7 @@ import os
 
 let log = Logger(subsystem: "nl.t-shaped.Sushitrain.FileProvider", category: "Versions")
 
-/// Presents the Files app's actions that need a user interface (Previous Versions, for files of gateway folders), and
-/// explains the authentication errors the File Provider reports
+/// Runs actions from the Files context menu and explains authentication errors the File Provider reports.
 final class ActionViewController: FPUIActionExtensionViewController {
 	private var isPrepared = false
 
@@ -25,12 +24,18 @@ final class ActionViewController: FPUIActionExtensionViewController {
 
 	override func prepare(forAction actionIdentifier: String, itemIdentifiers: [NSFileProviderItemIdentifier]) {
 		let context = extensionContext
+		guard !isPrepared else { return }
+		isPrepared = true
+		#if os(iOS)
+			if actionIdentifier.hasSuffix(".keepDownloaded") || actionIdentifier.hasSuffix(".stopKeepingDownloaded") {
+				setOfflinePins(actionIdentifier.hasSuffix(".keepDownloaded"), identifiers: itemIdentifiers)
+				return
+			}
+		#endif
 		guard actionIdentifier.hasSuffix(".versions") else {
 			context.cancelRequest(withError: Self.error(.failed))
 			return
 		}
-		guard !isPrepared else { return }
-		isPrepared = true
 		Task {
 			guard let identifier = itemIdentifiers.first, let domain = context.domainIdentifier,
 				let itemID = await Self.itemID(of: identifier, in: domain)
@@ -41,6 +46,54 @@ final class ActionViewController: FPUIActionExtensionViewController {
 			host(GatewayHistoryView(itemID: itemID) { context.completeRequest() })
 		}
 	}
+
+	#if os(iOS)
+		private func setOfflinePins(_ enabled: Bool, identifiers: [NSFileProviderItemIdentifier]) {
+			let context = extensionContext
+			guard let domain = context.domainIdentifier else {
+				context.cancelRequest(withError: Self.error(.failed))
+				return
+			}
+			Task {
+				do {
+					try await Self.setOfflinePins(enabled, identifiers: identifiers, in: domain)
+					context.completeRequest()
+				}
+				catch {
+					host(
+						ErrorView(message: error.localizedDescription) {
+							context.cancelRequest(withError: Self.error(.failed))
+						})
+				}
+			}
+		}
+
+		@concurrent private nonisolated static func setOfflinePins(
+			_ enabled: Bool, identifiers: [NSFileProviderItemIdentifier], in domainIdentifier: NSFileProviderDomainIdentifier
+		) async throws {
+			guard let container = SharedContainer.appGroup(),
+				let manager = try await manager(for: domainIdentifier)
+			else {
+				throw NSFileProviderError(.serverUnreachable)
+			}
+			let store = IndexStore(container: container)
+			var itemIDs: [Int64] = []
+			for identifier in identifiers {
+				guard let itemID = try await resolve(identifier, store: store, manager: manager) else {
+					throw NSError.fileProviderErrorForNonExistentItem(withIdentifier: identifier)
+				}
+				itemIDs.append(itemID)
+			}
+			try store.setOfflinePins(enabled, itemIDs: itemIDs)
+			do {
+				try await manager.signalEnumerator(for: .workingSet)
+			}
+			catch {
+				// The pin is saved. The next provider refresh will publish it.
+				log.warning("Could not notify File Provider about offline pins: \(error.localizedDescription)")
+			}
+		}
+	#endif
 
 	override func prepare(forError error: any Error) {
 		// The File Provider reports that a gateway no longer accepts this device (it is not paired anymore): its
@@ -58,21 +111,32 @@ final class ActionViewController: FPUIActionExtensionViewController {
 			return itemID
 		}
 		do {
-			guard
-				let domain = try await NSFileProviderManager.domains().first(where: { $0.identifier == domainIdentifier }),
-				let manager = NSFileProviderManager(for: domain)
-			else {
-				return nil
-			}
-			let url = try await manager.getUserVisibleURL(for: identifier)
-			let (resolved, _) = try await NSFileProviderManager.identifierForUserVisibleFile(at: url)
-			return try store.fileProviderItemID(for: resolved.rawValue)
+			guard let manager = try await manager(for: domainIdentifier) else { return nil }
+			return try await resolve(identifier, store: store, manager: manager)
 		}
 		catch {
 			log.warning(
 				"Could not resolve \(identifier.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
 			return nil
 		}
+	}
+
+	private nonisolated static func manager(
+		for identifier: NSFileProviderDomainIdentifier
+	) async throws -> NSFileProviderManager? {
+		let domain = try await NSFileProviderManager.domains().first { $0.identifier == identifier }
+		return domain.flatMap { NSFileProviderManager(for: $0) }
+	}
+
+	private nonisolated static func resolve(
+		_ identifier: NSFileProviderItemIdentifier, store: IndexStore, manager: NSFileProviderManager
+	) async throws -> Int64? {
+		if let itemID = try store.fileProviderItemID(for: identifier.rawValue) {
+			return itemID
+		}
+		let url = try await manager.getUserVisibleURL(for: identifier)
+		let (resolved, _) = try await NSFileProviderManager.identifierForUserVisibleFile(at: url)
+		return try store.fileProviderItemID(for: resolved.rawValue)
 	}
 
 	private static func error(_ code: FPUIExtensionErrorCode) -> NSError {

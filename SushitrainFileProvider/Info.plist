@@ -17,19 +17,19 @@
 		<array>
 			<dict>
 				<key>NSExtensionFileProviderActionIdentifier</key>
-				<string>$(PRODUCT_BUNDLE_IDENTIFIER).keep</string>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).keepDownloaded</string>
 				<key>NSExtensionFileProviderActionName</key>
-				<string>Keep on This Device</string>
+				<string>Keep Downloaded</string>
 				<key>NSExtensionFileProviderActionActivationRule</key>
-				<string>fileproviderItems.@count &gt; 0 AND SUBQUERY(fileproviderItems, $fileproviderItem, $fileproviderItem.userInfo.remoteFile == YES AND $fileproviderItem.userInfo.onDevice == NO).@count == fileproviderItems.@count</string>
+				<string>fileproviderItems.@count &gt; 0 AND SUBQUERY(fileproviderItems, $item, $item.userInfo.canKeepDownloadedInFinder == YES).@count == fileproviderItems.@count</string>
 			</dict>
 			<dict>
 				<key>NSExtensionFileProviderActionIdentifier</key>
-				<string>$(PRODUCT_BUNDLE_IDENTIFIER).stopKeeping</string>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).stopKeepingDownloaded</string>
 				<key>NSExtensionFileProviderActionName</key>
-				<string>Stop Keeping on This Device</string>
+				<string>Stop Keeping Downloaded</string>
 				<key>NSExtensionFileProviderActionActivationRule</key>
-				<string>fileproviderItems.@count &gt; 0 AND SUBQUERY(fileproviderItems, $fileproviderItem, $fileproviderItem.userInfo.remoteFile == YES AND $fileproviderItem.userInfo.onDevice == YES AND $fileproviderItem.userInfo.localChange == NO).@count == fileproviderItems.@count</string>
+				<string>fileproviderItems.@count &gt; 0 AND SUBQUERY(fileproviderItems, $item, $item.userInfo.canStopKeepingDownloadedInFinder == YES).@count == fileproviderItems.@count</string>
 			</dict>
 		</array>
 		<key>NSFileProviderDecorations</key>

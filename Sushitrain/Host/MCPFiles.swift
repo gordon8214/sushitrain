@@ -82,12 +82,13 @@
 			cancellation: MCPCancellation?
 		) async throws -> Data {
 			let store = environment.store
+			if method == "mcp.files.keep" {
+				return try await pinFile(itemID, keep: parameters["Keep"] as? Bool, store: store)
+			}
 			guard let item = try store.item(id: itemID), !item.isDeleted else { throw MCPAppError("The file no longer exists.") }
-			func text(_ key: String) -> String { parameters[key] as? String ?? "" }
-			func number(_ key: String) -> Int64 { (parameters[key] as? NSNumber)?.int64Value ?? 0 }
 			if method == "mcp.files.inspect" { return try Self.json(Self.item(item)) }
-			if method == "mcp.files.keep" || method == "mcp.files.wait" {
-				return try await keepFile(method, parameters: parameters, itemID: itemID, environment: environment)
+			if method == "mcp.files.wait" {
+				return try await requestDownload(of: item)
 			}
 			if method.hasPrefix("mcp.files.version") {
 				return try await versionFile(method, parameters: parameters, itemID: itemID, environment: environment)
@@ -131,25 +132,29 @@
 			try Task.checkCancellation()
 			try await Task.detached { try FileImportCopy.copy(source, to: URL(fileURLWithPath: destination)) }.value
 		}
-		private func keepFile(_ method: String, parameters: [String: Any], itemID: Int64, environment: RemoteEnvironment)
-			async throws -> Data {
-			let store = environment.store
-			guard let item = try store.item(id: itemID) else { throw MCPAppError("The file no longer exists.") }
+		private func pinFile(_ itemID: Int64, keep: Bool?, store: IndexStore) async throws -> Data {
+			guard let keep else { throw MCPAppError("Supply a keep value to set or release the pin.") }
+			try await goBlocking {
+				guard let item = try store.item(id: itemID) else { throw MCPAppError("The file no longer exists.") }
+				guard item.kind != .symlink else { throw MCPAppError("Symbolic links cannot be pinned.") }
+				do {
+					try store.setOfflinePins(keep, itemIDs: [itemID])
+				}
+				catch IndexError.notAllowed(let message) {
+					throw MCPAppError(message)
+				}
+			}
+			FilesDomain.shared.signalWorkingSet()
+			return try Self.json(["item": itemID, "keep": keep, "requested": true, "completionOwner": "macOS File Provider"])
+		}
 
+		private func requestDownload(of item: IndexItem) async throws -> Data {
 			guard let manager = NSFileProviderManager(for: FilesDomain.domain) else {
 				throw MCPAppError("The Finder location is unavailable.")
 			}
-			let identifier = NSFileProviderItemIdentifier(rawValue: ItemIdentifiers.string(for: itemID))
-			if method == "mcp.files.wait" || parameters["Keep"] as? Bool == true {
-				try await manager.requestDownloadForItem(withIdentifier: identifier)
-			} else {
-				guard item.pending == .none, try store.remoteOverlay(itemID: itemID) == nil else {
-					throw MCPAppError("The file has unsent local edits.")
-				}
-				try await manager.evictItem(identifier: identifier)
-			}
-			return try Self.json(["item": itemID, "requested": true, "completionOwner": "macOS File Provider"])
-
+			let identifier = NSFileProviderItemIdentifier(item.fileProviderIdentifier ?? ItemIdentifiers.string(for: item.id))
+			try await manager.requestDownloadForItem(withIdentifier: identifier)
+			return try Self.json(["item": item.id, "requested": true, "completionOwner": "macOS File Provider"])
 		}
 		private func fileTransfers(store: IndexStore) throws -> Data {
 			return try Self.json(

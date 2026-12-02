@@ -38,30 +38,6 @@ struct ExtensionContext: Sendable {
 		return bindings
 	}
 
-	/// Whether this device holds the contents the row shows: its staged local change, or a verified copy of the gateway's
-	/// version
-	func isOnDevice(_ item: IndexItem, content: RemoteLocalContent?) -> Bool {
-		guard item.kind == .file else {
-			return false
-		}
-		func exists(_ path: String?) -> Bool {
-			path.map { FileManager.default.fileExists(atPath: storage.url(relativePath: $0).path(percentEncoded: false)) }
-				?? false
-		}
-		if exists(content?.overlayStagedPath) {
-			return true
-		}
-		guard let shown = item.blocksHash.map({ ContentIdentity($0) }) else {
-			return false
-		}
-		if let cached = storage.cachedContentURL(shown),
-			FileManager.default.fileExists(atPath: cached.path(percentEncoded: false))
-		{
-			return true
-		}
-		return content?.contentID == shown && exists(content?.committedStagedPath)
-	}
-
 	func makeItems(_ items: [IndexItem]) throws(IndexError) -> [NSFileProviderItem] {
 		let bindings = try remoteBindings()
 		let known = items.filter { bindings[$0.folderID] != nil }
@@ -72,10 +48,13 @@ struct ExtensionContext: Sendable {
 		// enumerations.
 		let shown = known.filter { !($0.pending == .create && content[$0.id]?.overlayOrigin == .system) }
 		let attributes = try store.attributes(of: shown.map(\.id))
+		let pins = try store.offlinePins(of: shown.map(\.id))
 		var result: [NSFileProviderItem] = []
 		for item in shown {
 			if let binding = bindings[item.folderID] {
-				result.append(try makeItem(item, attributes: attributes[item.id], remote: binding, content: content[item.id]))
+				result.append(
+					try makeItem(
+						item, attributes: attributes[item.id], remote: binding, offlinePin: pins[item.id] ?? .none))
 			}
 		}
 		return result
@@ -87,23 +66,30 @@ struct ExtensionContext: Sendable {
 		}
 		return try makeItem(
 			item, attributes: try store.attributes(of: [item.id])[item.id], remote: remote,
-			content: try store.remoteLocalContent(of: [item.id])[item.id])
+			offlinePin: try store.offlinePins(of: [item.id])[item.id] ?? .none)
 	}
 
 	/// The item to return with its contents, which must not be missing (without its details if they cannot be read)
 	func makeItemForContents(_ item: IndexItem, remote: RemoteFolderBinding) -> NSFileProviderItem {
-		(try? makeItem(item)) ?? FileProviderItem(item: item, isOnDevice: isOnDevice(item, content: nil), remote: remote)
+		(try? makeItemForDownload(item, remote: remote)) ?? FileProviderItem(item: item, remote: remote)
+	}
+
+	/// Retry a download if the index cannot confirm its retention policy.
+	func makeItemForDownload(_ item: IndexItem, remote: RemoteFolderBinding) throws(IndexError) -> NSFileProviderItem {
+		if let refreshed = try? makeItem(item) { return refreshed }
+		let pin = try store.offlinePins(of: [item.id])[item.id] ?? .none
+		return FileProviderItem(item: item, remote: remote, offlinePin: pin)
 	}
 
 	private func makeItem(
-		_ item: IndexItem, attributes: ItemAttributes?, remote: RemoteFolderBinding, content: RemoteLocalContent?
+		_ item: IndexItem, attributes: ItemAttributes?, remote: RemoteFolderBinding, offlinePin: OfflinePin
 	) throws(IndexError) -> NSFileProviderItem {
 		let packageSize =
 			item.kind == .directory && FileProviderItem.directoryType(of: item).conforms(to: .package)
 			? try store.directoryContentSize(of: item) : nil
 		return FileProviderItem(
-			item: item, isOnDevice: isOnDevice(item, content: content), attributes: attributes ?? ItemAttributes(),
-			remote: remote, packageSize: packageSize)
+			item: item, attributes: attributes ?? ItemAttributes(), remote: remote, packageSize: packageSize,
+			offlinePin: offlinePin)
 	}
 
 	static func pageSize(_ suggested: Int) -> Int {
@@ -181,9 +167,13 @@ final class ContainerEnumerator: NSObject, NSFileProviderEnumerator {
 /// Enumerates all items, and all changes since an anchor. The system keeps its replica up to date through this.
 final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
 	private let context: ExtensionContext
+	private let initialAnchor: SyncAnchor?
+	private let afterEnumeration: (SyncAnchor) -> Void
 
-	init(context: ExtensionContext) {
+	init(context: ExtensionContext, afterEnumeration: @escaping (SyncAnchor) -> Void) {
 		self.context = context
+		self.initialAnchor = try? context.store.currentAnchor()
+		self.afterEnumeration = afterEnumeration
 	}
 
 	func invalidate() {}
@@ -200,6 +190,7 @@ final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
 			}
 			else {
 				observer.finishEnumerating(upTo: nil)
+				if let initialAnchor { afterEnumeration(initialAnchor) }
 			}
 		}
 		catch {
@@ -209,14 +200,15 @@ final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
 	}
 
 	func enumerateChanges(for observer: NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor) {
-		Self.enumerateChanges(context: context, observer: observer, from: anchor, onlyChildrenOf: nil)
+		Self.enumerateChanges(
+			context: context, observer: observer, from: anchor, onlyChildrenOf: nil, afterEnumeration: afterEnumeration)
 	}
 
 	/// Reports changes since the anchor. With a container, only changes to its direct children are reported (a parent
 	/// ID of 0 selects the folders, which are the children of the root container).
 	static func enumerateChanges(
 		context: ExtensionContext, observer: NSFileProviderChangeObserver, from anchorData: NSFileProviderSyncAnchor,
-		onlyChildrenOf parentID: Int64?
+		onlyChildrenOf parentID: Int64?, afterEnumeration: (SyncAnchor) -> Void = { _ in }
 	) {
 		guard let anchor = SyncAnchor(data: anchorData.rawValue) else {
 			observer.finishEnumeratingWithError(NSFileProviderError(.syncAnchorExpired))
@@ -240,6 +232,9 @@ final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
 			}
 			observer.finishEnumeratingChanges(
 				upTo: NSFileProviderSyncAnchor(changes.anchor.data), moreComing: changes.hasMore)
+			if !changes.hasMore {
+				afterEnumeration(changes.anchor)
+			}
 		}
 		catch {
 			log.error("Could not enumerate changes: \(String(describing: error))")
