@@ -72,9 +72,9 @@ the manual invocation). The iOS app doesn't use it.
 
 ### Moving to another commit of the fork
 
-The engine is [gordon8214/syncthing](https://github.com/gordon8214/syncthing), branch `synctrain/v2.1.7`, which
-`SushitrainCore/go.mod` pins with a `replace`. To move the app to another commit, push that commit to the fork, keep the fork
-checked out next to this repository as `syncthing`, and pass the script a commit or a branch:
+The engine is [gordon8214/syncthing](https://github.com/gordon8214/syncthing), currently based on upstream v2.2.0.
+`SushitrainCore/go.mod` pins the fork with a `replace`. To move the app to another commit, push that commit to the fork, keep
+the fork checked out next to this repository as `syncthing`, and pass the script a commit or a branch:
 
 ```bash
 Scripts/update-fork.sh synctrain/v2.1.7
@@ -88,7 +88,7 @@ The script:
 3. Checks that the web GUI built into the commit matches its `gui` folder, which fails if the fork changed `gui` without
    regenerating `lib/api/auto/gui.files.go`. There are no files to copy: the pages are in that generated file.
 4. Regenerates `notices.html` with the `go-licenses` version in `go.mod`.
-5. Raises N in `ENGINE_VERSION` (`v2.1.7-synctrain.N`) in `SushitrainCore/Makefile`, the version the engine reports.
+5. Increments the trailing number in `ENGINE_VERSION` in `SushitrainCore/Makefile`, the version the engine reports.
 6. Rebuilds the framework with `make`.
 
 It changes only `go.mod`, `go.sum`, `notices.html` and the `Makefile` in `SushitrainCore`, stops if they already have
@@ -96,7 +96,8 @@ uncommitted changes, and doesn't commit: review the diff, and commit it with wha
 before the build puts the four files back. If the framework doesn't build, they stay, so that the code can be fixed for the
 new commit; `make -C SushitrainCore` then finishes the job.
 
-The script keeps the `v2.1.7` in `ENGINE_VERSION`, so change that by hand when the fork moves to another Syncthing release.
+When the fork moves to another upstream release, also update the upstream `require` in `go.mod` and the release prefix in
+`ENGINE_VERSION`.
 It builds only the Mac framework: the `synctrain-gateway` executables have versions of their own, see
 [Docs/gateway.md](./Docs/gateway.md).
 
