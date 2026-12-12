@@ -16,7 +16,7 @@ replace google.golang.org/genproto v0.0.0-20220815135757-37a418bb8959 => google.
 // editor, with versioning parameters that stay out of other folders when set in the defaults and attribute rules that
 // copied folders don't share, the explicit REST device pause-intent hook, read-only Mac archive snapshots, and
 // restore-specific retention of displaced live contents (branch synctrain/v2.1.7).
-replace github.com/syncthing/syncthing => github.com/gordon8214/syncthing v1.30.0-rc.1.0.20261209031339-d1e3498ac995
+replace github.com/syncthing/syncthing => github.com/gordon8214/syncthing v1.30.0-rc.1.0.20261212204005-00c33e4e2c09
 
 require (
 	github.com/Microsoft/go-winio v0.6.4
